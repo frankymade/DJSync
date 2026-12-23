@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-src, out, cli = sys.argv[1:4]
+src, out, cli = map(os.path.abspath, sys.argv[1:4])
 stop = time.time() + 60 * float(sys.argv[4] if len(sys.argv) > 4 else 180)
 os.makedirs(out, exist_ok=True)
 
