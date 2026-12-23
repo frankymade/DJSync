@@ -1,0 +1,34 @@
+# Private data: never commit music, databases, or dumps of either
+/local/
+*.mp3
+*.wav
+*.aif
+*.aiff
+*.flac
+*.m4a
+*.mp4
+*.aac
+*.ogg
+*.wma
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.edb
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.snapshot
+options.json
+database V2
+
+# Build output
+/out/
+/build/
+/.vs/
+/CMakeUserPresets.json
+*.user
+*.obj
+*.pdb
+*.exe

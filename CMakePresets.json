@@ -1,0 +1,19 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "x64",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "toolset": "v145,host=x64,version=14.52",
+      "binaryDir": "${sourceDir}/out/x64"
+    }
+  ],
+  "buildPresets": [
+    { "name": "debug", "configurePreset": "x64", "configuration": "Debug" },
+    { "name": "release", "configurePreset": "x64", "configuration": "Release" }
+  ],
+  "testPresets": [
+    { "name": "release", "configurePreset": "x64", "configuration": "Release", "output": { "outputOnFailure": true } }
+  ]
+}

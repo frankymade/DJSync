@@ -1,0 +1,101 @@
+# DJSync plan
+
+DJSync keeps hot cues in sync between Serato DJ Pro and rekordbox, in both directions, on Windows.
+Everything runs locally. There is no network code in the app.
+
+Work stops at the end of every phase for review.
+
+## Ground rules
+
+- Real libraries are read-only until the end of Phase 1. Until then every write goes to a copy under `local/`, which git ignores.
+- A format claim counts as true only after it matches real files. Results live in `docs/FORMATS.md`, marked **confirmed**, **differs** or **open**.
+- An open item turns its feature off. It is never guessed.
+
+## Architecture
+
+```
+src/core/       no UI, no Win32 windows; everything here is testable from the command line
+  bytes         bounds-checked big/little endian reads
+  serato        Markers2 and Markers_ decode/encode; unknown entries kept as raw bytes
+  tagfile       finds the Serato tags in MP3, AIFF, WAV, FLAC, M4A; later, replaces them in place
+  mpeg          first MPEG frame, Xing/Info, LAME tag and its CRC
+  rekordbox     opens master.db, reads cues; later, writes them
+  provider      LibraryProvider interface: SeratoProvider, RekordboxProvider
+  sync          three-way comparison; pure function from three states to a list of changes
+  store         DJSync's own database: agreed cues, history, queue, settings
+  journal       snapshots, restore, crash recovery
+src/cli/        djsync-cli: dumps, comparisons, database diff
+src/app/        Phase 3 on: window, D3D11, tray, screens
+src/ui/         Phase 3 on: theme, animation, widgets
+tests/          doctest; synthetic fixtures only
+third_party/    pinned, vendored source
+```
+
+### Decisions
+
+| Topic | Decision | Why |
+| --- | --- | --- |
+| Writing tags | Our own writer replaces only the Serato tag bytes. TagLib reads metadata and cross-checks results in tests. | Saving through TagLib re-renders the whole tag, which can change frames we promised not to touch. |
+| Unknown marker entries | Kept as raw bytes, in order | Flips and future entry types survive. |
+| File replacement | Write a temp file beside the original, flush, verify, then `ReplaceFileW` | A crash leaves either the old file or the new one, never half of one. |
+| Database replacement | Edit a copy in one transaction, integrity check, confirm rekordbox is closed and the original is unchanged, swap | Same reason. |
+| Database key | rekordbox uses one published key for every install. It is needed in the source, as in other open source tools. | There is no per-user secret to protect. |
+| Rekordbox layouts | A list of recognised schemas. Anything else is read-only. | Refuse rather than guess. |
+| Sync logic | Pure function, no I/O | Every conflict and deletion case can be tested exhaustively. |
+| Threads | One worker owns all file and database work. The UI reads immutable snapshots. | The UI thread can never block on disk. |
+| UI rendering | Win32, D3D11 flip model, FreeType, custom-drawn widgets | One small exe with full control over how it looks. |
+
+### Interface
+
+- A normal resizable window with a custom title bar, so snap and the Windows 11 snap menu keep working.
+- Springs keep their velocity when retargeted, stepped so that 60, 144 and 240 Hz give the same result.
+- Fonts and icons are embedded, because DJSync ships as one exe.
+- Ease-out for things entering or leaving, ease-in-out for things moving on screen, never ease-in. Most motion stays under 300 ms. Nothing animates on keyboard-triggered actions. Reduced motion keeps fades and drops movement.
+
+## Dependencies
+
+| Library | Version | Added in |
+| --- | --- | --- |
+| SQLite3 Multiple Ciphers | 2.8.0 (SQLite 3.54.1) | Phase 0 |
+| doctest | 2.5.3 | Phase 0 |
+| TagLib (and utfcpp) | 2.3.2 (5.0.1) | Phase 1 |
+| Dear ImGui | 1.93.1 | Phase 3 |
+| FreeType | pinned when added | Phase 3 |
+
+Toolset: Visual Studio 2026, MSVC 14.52, static runtime, x64.
+
+## Phases
+
+### Phase 0: prove the formats
+Command line only, on copies.
+1. Read every Serato tag in the test files; check that decode then encode gives the same bytes.
+2. Read rekordbox cues; record the real schema.
+3. Compare both sides per track and measure timing by MP3 header type.
+4. Diff `master.db` before and after adding, moving, recoloring and deleting one cue.
+
+**Done when** `docs/FORMATS.md` answers each claim with evidence.
+
+### Phase 1: read and write
+Providers, tag writer, database writer, snapshots, restore, audio payload hash check. Ends with a manual test in both programs.
+
+### Phase 2: sync engine
+Three-way comparison, conflicts, deletion guard, queue for a running rekordbox, crash recovery, including a test that kills the process mid-write.
+
+### Phase 3: UI and animation
+Theme and animation system, then one finished screen (Library detail), then the rest.
+
+### Phase 4: tray
+Flyout, menu, start with Windows, auto-sync.
+
+### Phase 5: loops and release
+Loops, final visual pass, clean Windows 10 and 11 runs, README, Actions workflow.
+
+## Known risks
+
+| Risk | Handling |
+| --- | --- |
+| The published 26 ms rule is documented for Traktor and rekordbox, not Serato, and gives no direction | Measure on real tracks before applying any correction |
+| rekordbox may store in-file offsets for all MP3s and for FLAC, not only VBR MP3s | Check real rows; writing to a type stays off until its offsets are proven |
+| rekordbox 6 collections may have no `contentCue` table | Detect by schema and handle each layout separately |
+| Cloud Library Sync could conflict with a swapped database | Investigate in Phase 1; refuse to write if it is on |
+| Serato may save its own tags over ours when a track is loaded | Test in Phase 1; check after each sync that our write survived |
