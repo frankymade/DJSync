@@ -1,0 +1,441 @@
+// Libraries, Setup, Conflicts, History and Settings.
+#include "app/app.hpp"
+#include "ui/window.hpp"
+#include <algorithm>
+
+namespace app {
+using namespace ui;
+
+namespace {
+// Pages without cue strips keep one column, in the same place on each of them.
+ImRect column(ImRect r) {
+    const float w = ImMin(px(size::column), r.GetWidth() - px(size::page) * 2), x = ImFloor(r.GetCenter().x - w / 2);
+    return {x, r.Min.y, x + w, r.Max.y};
+}
+struct Header { float right, cy; }; // buttons go in from the right
+Header header(ImRect c, const char* title, const std::string& sub, float keep_free) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float cy = ImFloor(c.Min.y + px(size::header) / 2), room = c.GetWidth() - keep_free;
+    text(d, fonts.display, type::title, c.Min.x, sub.empty() ? cy : cy - px(size::title_up), color::text, title, room);
+    text(d, fonts.regular, type::body, c.Min.x, cy + px(size::title_down), color::muted, sub, room);
+    return {c.Max.x, cy};
+}
+bool from_right(Header& h, const char* id, const char* label, const char* glyph, Look look, bool enabled = true) {
+    const float w = button_width(label, glyph), c = px(size::control);
+    const bool hit = button(id, {h.right - w, h.cy - c / 2, h.right, h.cy + c / 2}, label, glyph, look, enabled);
+    h.right -= w + px(size::gap);
+    return hit;
+}
+void section(ImRect c, float y, const char* name) { text(ImGui::GetWindowDrawList(), fonts.medium, type::eyebrow, c.Min.x, y + px(size::section) - px(size::pad), color::muted, name); }
+// Keeps the row that the keyboard is on in view.
+void follow_focus(Scroller& s, float top, float bottom) { if (ImGui::IsItemFocused() && GImGui->NavCursorVisible && GImGui->NavInputSource == ImGuiInputSource_Keyboard) s.show(top, bottom); }
+const char* name_of(Program p) { return p == Program::serato ? "Serato" : "rekordbox"; }
+bool busy(const LibraryView& v) { return v.phase == Phase::syncing || v.phase == Phase::loading; }
+}
+
+// The idea of the app in one picture: cues go from one program to the other.
+void App::hello(ImRect r) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float cx = ImFloor(r.GetCenter().x), w = ImMin(px(size::hello_w), r.GetWidth() - px(size::page) * 2), line = px(size::line), gap = px(size::pad);
+    const char* title = "Keep your cues in both programs";
+    const std::string body = "Choose a music folder. DJSync shows you what it would change before it writes anything.";
+    const float bh = paragraph_height(fonts.regular, type::body, body, w);
+    float y = ImFloor(r.GetCenter().y - (px(size::hello_h) + gap * 3 + line + bh + px(size::control)) / 2);
+    const float x0 = cx - w / 2, y0 = y + px(size::hello_h) / 4, y1 = y + px(size::hello_h) * 3 / 4, rail = line_px(size::rail_h), mw = px(size::cue_w), mh = px(size::cue_h);
+    const float label = px(size::pad_label_w), rx = x0 + label, rw = w - label;
+    text(d, fonts.regular, type::body, x0, y0, color::muted, "Serato");
+    text(d, fonts.regular, type::body, x0, y1, color::muted, "rekordbox");
+    for (float ry : {y0, y1}) d->AddRectFilled({rx, ImFloor(ry - rail / 2)}, {rx + rw, ImFloor(ry - rail / 2) + rail}, color::rail, rail / 2);
+    const ImGuiID id = ImGui::GetID("hello");
+    for (int i = 0; i < IM_ARRAYSIZE(color::hello); i++) {
+        const float x = ImFloor(rx + (rw - mw) * size::hello_at[i]);
+        const float k = anim::enter(id + ImGuiID(i), time::travel + time::stagger * 3 * float(i)), my = ImFloor(ImLerp(y0, y1, reduced_motion ? 1.0f : k) + 0.5f);
+        d->AddRectFilled({x, y0 - mh / 2}, {x + mw, y0 + mh / 2}, color::hello[i], px(radius::pill));
+        d->AddRectFilled({x, my - mh / 2}, {x + mw, my + mh / 2}, color::hello[i], px(radius::pill));
+    }
+    y += px(size::hello_h) + gap;
+    text(d, fonts.semibold, type::strong, cx - width(fonts.semibold, type::strong, title) / 2, y + line / 2, color::text, title);
+    y = paragraph(d, fonts.regular, type::body, x0, y + line + px(size::half), color::muted, body, w, true) + gap + px(size::half);
+    const float bw = button_width("Add library", icon::plus);
+    if (button("first", {ImFloor(cx - bw / 2), y, ImFloor(cx - bw / 2) + bw, y + px(size::control)}, "Add library", icon::plus, Look::primary)) go(Page::setup, !by_keyboard());
+}
+
+void App::libraries(ImRect area) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    if (!started) return; // the first answer takes a moment; nothing flashes up before it
+    if (folders.empty()) { hello(area); return; }
+    const ImRect c = column(area);
+    const int cues = waiting_cues();
+    int ready = 0;
+    for (auto& f : folders) ready += !busy(*f) && f->counts().cues > 0;
+    std::string sub = plural(int(folders.size()), "music folder", "music folders");
+    if (programs.rekordbox.empty()) sub = "rekordbox was not found. Choose its library in Settings.";
+    Header h = header(c, "Libraries", sub, px(size::sync_w) * 2 + px(size::page));
+    if (ready > 1 && from_right(h, "all", ("Sync all " + number(cues) + " cues").c_str(), icon::sync, Look::primary)) sync_all();
+    if (from_right(h, "add", "Add library", icon::plus, Look::quiet)) go(Page::setup, !by_keyboard());
+
+    float y0 = area.Min.y + px(size::header);
+    if (!note.empty()) {
+        const float side = px(size::pad), text_w = c.GetWidth() - px(size::col_pad) - px(size::control) - side, bh = ImMax(px(size::notice), paragraph_height(fonts.regular, type::body, note, text_w) + side * 1.5f);
+        const ImRect b(c.Min.x, y0, c.Max.x, y0 + ImFloor(bh));
+        d->AddRectFilled(b.Min, b.Max, color::surface, px(radius::control));
+        icon_at(d, icon::warning, b.Min.x + px(size::page), b.GetCenter().y, color::accent);
+        paragraph(d, fonts.regular, type::body, b.Min.x + px(size::col_pad), ImFloor(b.GetCenter().y - paragraph_height(fonts.regular, type::body, note, text_w) / 2), color::soft, note, text_w);
+        const float k = px(size::control), kx = b.Max.x - k - px(size::half);
+        if (button("dismiss", {kx, ImFloor(b.GetCenter().y - k / 2), kx + k, ImFloor(b.GetCenter().y - k / 2) + k}, nullptr, icon::close, Look::plain)) note.clear();
+        y0 = b.Max.y + px(size::folder_gap);
+    }
+    const ImRect v(area.Min.x, y0, area.Max.x, area.Max.y);
+    const float rh = px(size::folder_row), step = rh + px(size::folder_gap);
+    ImGui::PushClipRect({v.Min.x, v.Min.y - px(size::half)}, v.Max, true); // room for the focus ring of the first one
+    const float off = scroll_libraries_.run("bar", v, step * float(folders.size()) + px(size::page), step);
+    static const MenuItem items[] = {{"Open", icon::right}, {"Check again", icon::sync}, {"Show in Explorer", icon::folder}, {"Remove from DJSync", icon::trash}};
+    for (size_t i = 0; i < folders.size(); i++) {
+        LibraryView& f = *folders[i];
+        const int64_t id = f.lib.id;
+        const float y = v.Min.y + step * float(i) - off;
+        if (y > v.Max.y + step || y + rh < v.Min.y - step) continue;
+        ImGui::PushID(int(id));
+        const float in = anim::enter(ImGui::GetID("in"), time::enter); // a library that was just added
+        Group g = group();
+        const ImRect r(c.Min.x, y, c.Max.x, y + rh);
+        Hit row = hit("row", r);
+        follow_focus(scroll_libraries_, step * float(i), step * float(i + 1));
+        d->AddRectFilled(r.Min, r.Max, mix(mix(color::surface, color::raised, row.hover), color::recessed, row.press), px(radius::panel));
+        d->AddRect(r.Min, r.Max, mix(color::line, color::line_hover, row.hover), px(radius::panel), line_px(size::hairline));
+        const float pad = px(size::page), cy = ImFloor(r.GetCenter().y), bh = px(size::control);
+        // From the right: menu, Sync, and how it stands.
+        const ImRect more(r.Max.x - pad / 2 - bh, cy - bh / 2, r.Max.x - pad / 2, cy + bh / 2);
+        const ImRect sync(more.Min.x - px(size::gap) - px(size::sync_w), more.Min.y, more.Min.x - px(size::gap), more.Max.y);
+        const auto& n = f.counts();
+        const bool off_line = f.phase == Phase::unavailable, some = !busy(f) && !off_line && n.cues > 0;
+        const float up = px(size::pair_big), sx = sync.Min.x - pad - px(size::col_state), room = sx - r.Min.x - pad * 2;
+        text(d, fonts.semibold, type::strong, r.Min.x + pad, cy - up, off_line ? color::soft : color::text, f.lib.name, room);
+        text(d, fonts.regular, type::body, r.Min.x + pad, cy + up, color::muted, f.lib.folder, room);
+        std::string a, b;
+        const char* glyph = icon::check;
+        ImU32 ink = color::soft, mark = color::dim;
+        if (f.phase == Phase::syncing) { a = f.stage.empty() ? "Starting" : f.stage; b = f.total ? number(f.done) + " of " + number(f.total) : ""; glyph = icon::sync; mark = color::soft; }
+        else if (f.phase == Phase::loading) { a = f.stage.empty() ? "Checking" : f.stage; b = f.total ? number(f.done) + " of " + number(f.total) : ""; glyph = icon::clock; }
+        else if (off_line) { a = "Not available"; b = "Is the drive connected?"; glyph = icon::unlinked; }
+        else {
+            b = f.lib.synced.empty() ? "Not synced yet" : "Synced " + moment(f.lib.synced);
+            if (n.conflicts) { a = plural(n.conflicts, "conflict", "conflicts"); glyph = icon::warning; mark = color::accent; ink = color::text; }
+            else if (n.cues) { a = plural(n.to_sync, "track to sync", "tracks to sync"); glyph = icon::sync; mark = color::soft; ink = color::text; }
+            else if (f.lib.queued && n.to_sync) { a = "Waiting for rekordbox"; b = "Close it to add the cues"; glyph = icon::clock; mark = color::accent; ink = color::text; }
+            else a = n.tracks ? "In sync" : "No music in it";
+        }
+        const float mid = b.empty() ? cy : cy - up;
+        icon_at(d, glyph, sx + px(size::icon) / 2, mid, mark);
+        digits(d, fonts.regular, type::body, sx + px(size::status_icon), mid, ink, a);
+        text(d, fonts.regular, type::body, sx + px(size::status_icon), cy + up, color::muted, b, px(size::col_state) - px(size::status_icon));
+        progress_line(ImGui::GetID("busy"), r.Min.x + pad, r.Max.x - pad, r.Max.y - px(size::gap), busy(f), f.part);
+        bool press = false;
+        if (f.phase == Phase::syncing) press = button("sync", sync, "Stop", nullptr, Look::quiet);
+        else press = button("sync", sync, some ? ("Sync " + plural(n.cues, "cue", "cues")).c_str() : off_line ? "Try again" : "Sync", off_line ? nullptr : icon::sync, some && ready < 2 ? Look::primary : Look::quiet, !busy(f) && (off_line || n.tracks));
+        if (press) { if (f.phase == Phase::syncing) backend->stop(id); else if (off_line) backend->check(id); else backend->sync(id, false, ""); }
+        if (button("more", more, nullptr, icon::more, Look::plain)) open_menu("menu");
+        switch (menu("menu", {more.Max.x, more.Max.y + px(size::half)}, items, IM_ARRAYSIZE(items))) {
+        case 0: open(id, !by_keyboard()); break;
+        case 1: backend->check(id); break;
+        case 2: backend->open_folder(id); break;
+        case 3: ask({"Remove \xE2\x80\x9C" + f.lib.name + "\xE2\x80\x9D from DJSync?", "DJSync stops syncing this folder. Your music files and all cues stay exactly as they are.", "Remove", "Cancel", {}, [this, id] { backend->remove_folder(id); }}); break;
+        }
+        focus_ring(d, row, radius::panel);
+        if (row.clicked) open(id, !by_keyboard());
+        end(g, in);
+        ImGui::PopID();
+    }
+    scroll_libraries_.draw();
+    ImGui::PopClipRect();
+}
+
+void App::setup_page(ImRect area) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const ImRect c = column(area);
+    const float cy = ImFloor(area.Min.y + px(size::header) / 2), k = px(size::control);
+    // The back button hangs in the margin, so the title keeps its place.
+    // Without room there, both stand as on the page of a library.
+    const bool hang = c.Min.x - k - px(size::gap) >= area.Min.x + px(size::half);
+    const float bx = c.Min.x - px(size::gap) - (hang ? k : 0), shift = hang ? 0 : k;
+    if (button("back", {bx, cy - k / 2, bx + k, cy + k / 2}, nullptr, icon::back, Look::plain)) {
+        if (setup.step == Preview::form) go(Page::libraries, !by_keyboard());
+        else { if (setup.step == Preview::reading) backend->stop_preview(); setup.step = Preview::form; }
+        return;
+    }
+    ImRect t = c;
+    t.Min.x += shift;
+    header(t, "Add library", setup.step == Preview::form ? "Nothing is written until you have seen what will change." : setup.folder, px(size::page));
+    const ImRect body(c.Min.x, area.Min.y + px(size::header), c.Max.x, area.Max.y);
+    const ImGuiID step = ImGui::GetID(int(setup.step));
+    const float in = anim::enter(step, time::page);
+    Group g = group();
+    if (setup.step == Preview::form) setup_form(body);
+    else if (setup.step == Preview::ready) setup_result(body);
+    else if (setup.step == Preview::failed) message(body, icon::warning, "This folder could not be checked", sentence(setup.problem) + " Nothing was changed.", "Back", [this] { setup.step = Preview::form; });
+    else {
+        const std::string s = setup.stage.empty() ? "Starting" : setup.stage;
+        const float y = ImFloor(body.GetCenter().y - px(size::page)), w = ImMin(px(size::hello_w), c.GetWidth()), x = ImFloor(c.GetCenter().x - w / 2);
+        text(d, fonts.medium, type::body, x, y, color::text, s);
+        if (setup.total) digits(d, fonts.regular, type::body, x + w, y, color::muted, number(setup.done) + " of " + number(setup.total), 1);
+        progress_line(ImGui::GetID("busy"), x, x + w, y + px(size::line), true, setup.part);
+        const float bw = button_width("Cancel"), by = y + px(size::line) * 2;
+        if (button("cancel", {ImFloor(c.GetCenter().x - bw / 2), by, ImFloor(c.GetCenter().x - bw / 2) + bw, by + k}, "Cancel", nullptr, Look::quiet)) { backend->stop_preview(); setup.step = Preview::form; }
+    }
+    end(g, in);
+}
+
+void App::setup_form(ImRect r) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float h = px(size::setting_row), k = px(size::control);
+    float y = r.Min.y;
+    // One question per line: what it is on the left, the answer on the right.
+    auto line = [&](const char* title, const std::string& text_, bool ok, bool warn, float keep) {
+        const float cy = ImFloor(y + h / 2);
+        icon_at(d, ok ? icon::check : warn ? icon::warning : icon::folder, r.Min.x + px(size::icon) / 2, cy, ok ? color::text : warn ? color::accent : color::dim);
+        const float x = r.Min.x + px(size::wide), room = r.Max.x - x - keep - px(size::page);
+        text(d, fonts.medium, type::body, x, cy - px(size::pair), color::text, title, room);
+        text(d, fonts.regular, type::body, x, cy + px(size::pair), color::muted, text_, room);
+        divider(r.Min.x, r.Max.x, y + h - line_px(size::hairline));
+        y += h;
+        return cy;
+    };
+    auto right = [&](float cy, const char* id, const char* label, Look look) { const float w = button_width(label); return button(id, {r.Max.x - w, cy - k / 2, r.Max.x, cy + k / 2}, label, nullptr, look); };
+    divider(r.Min.x, r.Max.x, y);
+    line("Serato DJ Pro", programs.serato ? "Found on this PC" : "Not found on this PC. Its cues are in your music files, so you can go on.", programs.serato, false, 0);
+    const bool rb = !programs.rekordbox.empty();
+    float cy = line("rekordbox", rb ? programs.rekordbox : "Not found. Open rekordbox once and close it again, or choose its library file (master.db).", rb, !rb, button_width("Choose library file"));
+    if (right(cy, "rb", rb ? "Change" : "Choose library file", Look::quiet)) backend->pick_rekordbox();
+    const bool have = !setup.folder.empty();
+    cy = line("Music folder", have ? setup.folder : "Folders inside it are included.", have, false, button_width("Choose folder"));
+    if (right(cy, "folder", have ? "Change" : "Choose folder", have ? Look::quiet : Look::primary)) backend->pick_folder();
+    const Segment s[] = {{"Serato", -1, false}, {"rekordbox", -1, false}};
+    const float sw = segments_width(s, 2);
+    cy = line("If the two differ, keep the cue from", "Only for pads where both programs have a cue. You can choose per cue later.", true, false, sw);
+    if (const int i = segments("primary", {r.Max.x - sw, cy - k / 2}, s, 2, int(settings.primary)); i >= 0) { settings.primary = Program(i); backend->settings_changed(); }
+    const float w = button_width("Check folder", icon::right), fy = y + px(size::page);
+    if (button("check", {r.Max.x - w, fy, r.Max.x, fy + k}, "Check folder", icon::right, Look::primary, have && rb)) backend->preview(setup.folder);
+    text(d, fonts.regular, type::body, r.Min.x, fy + k / 2, color::muted, "DJSync only reads for now.", r.GetWidth() - w - px(size::page));
+}
+
+void App::setup_result(ImRect r) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const int cues = setup.to_serato + setup.to_rekordbox;
+    const int skipped = int(setup.lists[2].size() + setup.lists[3].size()), clashes = int(setup.lists[1].size());
+    // The five numbers that matter, on one line.
+    const float sh = px(size::stat), w = r.GetWidth() / 5;
+    struct Stat { int n; const char *one, *many; bool warn; };
+    const Stat stats[] = {{setup.tracks, "track", "tracks", false}, {setup.to_rekordbox, "cue to rekordbox", "cues to rekordbox", false}, {setup.to_serato, "cue to Serato", "cues to Serato", false}, {clashes, "conflict", "conflicts", true}, {skipped, "track skipped", "tracks skipped", false}};
+    d->AddRectFilled(r.Min, {r.Max.x, r.Min.y + sh}, color::surface, px(radius::panel));
+    for (int i = 0; i < 5; i++) {
+        const float x = ImFloor(r.Min.x + w * float(i) + px(size::page)), cy = r.Min.y + sh / 2;
+        text(d, fonts.display, type::title, x, ImFloor(cy - px(size::step)), stats[i].n == 0 ? color::dim : stats[i].warn ? color::accent : color::text, number(stats[i].n));
+        text(d, fonts.regular, type::body, x, ImFloor(cy + px(size::pad)), color::muted, stats[i].n == 1 ? stats[i].one : stats[i].many, w - px(size::page));
+        if (i) d->AddRectFilled({ImFloor(r.Min.x + w * float(i)), r.Min.y + px(size::page)}, {ImFloor(r.Min.x + w * float(i)) + line_px(size::hairline), r.Min.y + sh - px(size::page)}, color::line);
+    }
+    const float ty = r.Min.y + sh + px(size::pad), k = px(size::control);
+    const Segment s[] = {{"Changes", int(setup.lists[0].size()), false}, {"Conflicts", clashes, true}, {"Not in rekordbox", int(setup.lists[2].size()), false}, {"Not supported", int(setup.lists[3].size()), false}};
+    if (const int i = segments("lists", {r.Min.x, ty}, s, 4, setup_list_); i >= 0) { setup_list_ = i; scroll_setup_.go(0); }
+
+    const float foot = r.Max.y - px(size::footer);
+    const ImRect v(r.Min.x, ty + k + px(size::gap), r.Max.x + px(size::page), foot);
+    const auto& list = setup.lists[setup_list_];
+    if (list.empty()) {
+        static const char* none[4] = {"Both programs already have the same cues.", "No pad has a different cue in the two programs.", "rekordbox knows every track in this folder.", "DJSync can sync every track in this folder."};
+        text(d, fonts.regular, type::body, ImFloor(r.GetCenter().x - width(fonts.regular, type::body, none[setup_list_]) / 2), ImFloor(v.GetCenter().y), color::muted, none[setup_list_]);
+    } else {
+        ImGui::PushClipRect(v.Min, v.Max, true);
+        const float rh = px(size::small_row), off = scroll_setup_.run("bar", v, rh * float(list.size()), rh * 2), half = ImFloor(r.GetWidth() / 2);
+        for (int i = ImMax(0, int(off / rh)); i < int(list.size()) && v.Min.y + rh * float(i) - off < v.Max.y; i++) {
+            const float y = v.Min.y + rh * float(i) - off, cy = ImFloor(y + rh / 2);
+            text(d, fonts.regular, type::body, r.Min.x, cy, color::text, list[size_t(i)].title, half - px(size::page));
+            numbers(d, fonts.regular, type::body, r.Min.x + half, cy, color::muted, list[size_t(i)].text, half);
+            if (ImRect(r.Min.x + half, y, r.Max.x, y + rh).Contains(ImGui::GetIO().MousePos) && scroll_setup_.over() && width(fonts.regular, type::body, list[size_t(i)].text) > half) tooltip({r.Min.x + half + half / 2, cy - px(size::gap)}, list[size_t(i)].text);
+            divider(r.Min.x, r.Max.x, y + rh - line_px(size::hairline));
+        }
+        scroll_setup_.draw();
+        ImGui::PopClipRect();
+    }
+    divider(r.Min.x, r.Max.x, foot);
+    const float cy = ImFloor(foot + px(size::footer) / 2);
+    const std::string go_label = cues ? "Convert " + plural(cues, "cue", "cues") : "Add library";
+    const float bw = button_width(go_label.c_str()), nw = button_width("Back");
+    text(d, fonts.regular, type::body, r.Min.x, cy, color::muted, cues ? "A backup is made first. You can undo this in History." : "Nothing has to be written. DJSync remembers this folder.", r.GetWidth() - bw - nw - px(size::page));
+    if (button("yes", {r.Max.x - bw, cy - k / 2, r.Max.x, cy + k / 2}, go_label.c_str(), nullptr, Look::primary)) backend->add_folder(setup.folder);
+    if (button("no", {r.Max.x - bw - px(size::gap) - nw, cy - k / 2, r.Max.x - bw - px(size::gap), cy + k / 2}, "Back", nullptr, Look::quiet)) setup.step = Preview::form;
+}
+
+void App::conflicts_page(ImRect area) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const ImRect c = column(area);
+    const int cues = waiting_cues();
+    const LibraryView* running = nullptr;
+    for (auto& f : folders) if (f->phase == Phase::syncing) { running = f.get(); break; }
+    std::string sub = std::string(name_of(settings.primary)) + " wins unless you choose the other cue.";
+    if (running) sub = (running->stage.empty() ? "Starting" : running->stage) + (running->total ? "   " + number(running->done) + " of " + number(running->total) : "");
+    Header h = header(c, "Conflicts", sub, px(size::sync_w) * 2);
+    progress_line(ImGui::GetID("busy"), c.Min.x, c.Max.x, area.Min.y + px(size::header) - px(size::progress_up), running, running ? running->part : 1);
+    const bool settled = std::any_of(conflicts.begin(), conflicts.end(), [](auto& x) { return x.kind == ConflictRow::settled; });
+    if (running) { if (from_right(h, "sync", "Stop", nullptr, Look::quiet)) for (auto& f : folders) if (f->phase == Phase::syncing) backend->stop(f->lib.id); }
+    else if (!conflicts.empty() && cues && from_right(h, "sync", ("Sync " + plural(cues, "cue", "cues")).c_str(), icon::sync, Look::primary)) sync_all();
+    if (settled && !running && from_right(h, "clear", "Clear settled", nullptr, Look::quiet)) backend->clear_conflicts();
+    ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
+    if (conflicts.empty()) { if (started) message(v, icon::check, "No conflicts", "If you change the same cue in both programs, you can pick the right one here.", nullptr, {}); return; }
+
+    const float rh = px(size::change_row), sh = px(size::section), use = px(size::col_use), cue_w = ImFloor(ImMin(px(size::col_cue), (c.GetWidth() - use) * 0.25f)), badge = px(size::pad_badge);
+    const float x_use = c.Max.x - use, x_rb = x_use - px(size::pad) - cue_w, x_se = x_rb - px(size::pad) - cue_w, room = x_se - c.Min.x - px(size::pad);
+    static const char* names[] = {"To decide", "Used from the next sync", "Settled"};
+    float content = px(size::page);
+    for (int k = 0; k < 3; k++) if (int n = int(std::count_if(conflicts.begin(), conflicts.end(), [&](auto& x) { return x.kind == k; }))) content += sh + rh * float(n);
+    ImGui::PushClipRect(v.Min, v.Max, true);
+    const float off = scroll_conflicts_.run("bar", v, content, rh);
+    float at = 0;
+    for (int k = 0; k < 3; k++) {
+        bool first = true;
+        for (size_t i = 0; i < conflicts.size(); i++) {
+            const ConflictRow& x = conflicts[i];
+            if (x.kind != k) continue;
+            if (first) {
+                section(c, v.Min.y + at - off, names[k]);
+                const float ly = v.Min.y + at - off + sh - px(size::pad);
+                text(d, fonts.medium, type::eyebrow, x_se, ly, color::muted, "Serato");
+                text(d, fonts.medium, type::eyebrow, x_rb, ly, color::muted, "rekordbox");
+                divider(c.Min.x, c.Max.x, v.Min.y + at - off + sh - line_px(size::hairline));
+                at += sh;
+                first = false;
+            }
+            const float y = v.Min.y + at - off, cy = ImFloor(y + rh / 2);
+            at += rh;
+            if (y > v.Max.y + rh || y + rh < v.Min.y - rh) continue;
+            ImGui::PushID(int(ImHashStr(x.file.c_str())) + x.slot * 16 + k);
+            const ImVec2 m(c.Min.x, ImFloor(cy - badge / 2));
+            const char letter[2] = {char('A' + x.slot), 0};
+            d->AddRectFilled(m, m + ImVec2(badge, badge), color::fill, px(radius::small));
+            text(d, fonts.semibold, type::eyebrow, ImFloor(m.x + (badge - width(fonts.semibold, type::eyebrow, letter)) / 2 + 0.5f), cy, color::text, letter);
+            const float tx = m.x + badge + px(size::step), tw = room - badge - px(size::step);
+            text(d, fonts.medium, type::body, tx, cy - px(size::pair), color::text, x.title, tw);
+            text(d, fonts.regular, type::body, tx, cy + px(size::pair), color::muted, k == ConflictRow::settled ? (x.artist.empty() ? moment(x.when) : x.artist + ", " + moment(x.when)) : x.artist, tw);
+            auto cell = [&](const std::optional<Cue>& q, float qx, bool wins) {
+                const float a = anim::to(ImGui::GetID(&q == &x.serato ? "s" : "r"), wins ? 1.0f : 0.35f, time::change), chip = px(size::chip);
+                if (!q) { text(d, fonts.regular, type::body, qx, cy, fade(color::text, a), "No cue"); return; }
+                d->AddRectFilled({qx, ImFloor(cy - px(size::pair) - chip / 2)}, {qx + chip, ImFloor(cy - px(size::pair) - chip / 2) + chip}, fade(q->color, a), px(radius::pill));
+                digits(d, fonts.medium, type::body, qx + chip + px(size::gap), cy - px(size::pair), fade(color::text, a), clock(q->at, true));
+                text(d, fonts.regular, type::body, qx + chip + px(size::gap), cy + px(size::pair), fade(q->name.empty() ? color::muted : color::soft, a), q->name.empty() ? "No name" : q->name, cue_w - chip - px(size::gap));
+            };
+            cell(x.serato, x_se, x.winner == Program::serato);
+            cell(x.rekordbox, x_rb, x.winner == Program::rekordbox);
+            const Segment s[] = {{"Serato", -1, false}, {"rekordbox", -1, false}};
+            const int pick = segments("use", {c.Max.x - segments_width(s, 2), cy - px(size::control) / 2}, s, 2, int(x.winner));
+            follow_focus(scroll_conflicts_, at - rh, at);
+            if (pick >= 0 && (pick != int(x.winner) || k == ConflictRow::open)) { if (k == ConflictRow::open) backend->choose(x.file, uint8_t(1 << x.slot), Program(pick)); else backend->switch_conflict(x.id); }
+            divider(c.Min.x, c.Max.x, y + rh - line_px(size::hairline));
+            ImGui::PopID();
+        }
+    }
+    scroll_conflicts_.draw();
+    ImGui::PopClipRect();
+}
+
+void App::history_page(ImRect area) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const ImRect c = column(area);
+    Header h = header(c, "History", "DJSync keeps a backup of the last 20 syncs.", px(size::sync_w) + px(size::page));
+    if (from_right(h, "folder", "Show backups", icon::folder, Look::quiet)) backend->open_backups();
+    const ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
+    if (history.empty()) { if (started) message(v, icon::clock, "Nothing synced yet", "Every sync that changes something is listed here, and you can undo it.", nullptr, {}); return; }
+    const float rh = px(size::change_row), sh = px(size::section);
+    std::string day;
+    float content = px(size::page);
+    for (auto& x : history) { const std::string t = when(x.when).day; content += rh + (t != day ? sh : 0); day = t; }
+    ImGui::PushClipRect(v.Min, v.Max, true);
+    const float off = scroll_history_.run("bar", v, content, rh);
+    day.clear();
+    float at = 0;
+    for (size_t i = 0; i < history.size(); i++) {
+        const HistoryRow& x = history[i];
+        const When t = when(x.when);
+        if (t.day != day) {
+            day = t.day;
+            section(c, v.Min.y + at - off, day.c_str());
+            divider(c.Min.x, c.Max.x, v.Min.y + at - off + sh - line_px(size::hairline));
+            at += sh;
+        }
+        const float y = v.Min.y + at - off, cy = ImFloor(y + rh / 2), k = px(size::control);
+        at += rh;
+        if (y > v.Max.y + rh || y + rh < v.Min.y - rh) continue;
+        ImGui::PushID(int(i));
+        const char* label = x.was_restore ? "Undo" : "Restore";
+        const float bw = px(size::col_button), room = c.GetWidth() - px(size::wide) - bw - px(size::page);
+        std::string what;
+        if (x.was_restore) what = "Restored " + (x.to_serato ? plural(x.to_serato, "music file", "music files") + (x.to_rekordbox ? " and rekordbox" : "") : std::string("rekordbox"));
+        else what = x.to_rekordbox && x.to_serato ? plural(x.to_rekordbox, "cue", "cues") + " to rekordbox, " + number(x.to_serato) + " to Serato" : x.to_serato ? plural(x.to_serato, "cue", "cues") + " to Serato" : plural(x.to_rekordbox, "cue", "cues") + " to rekordbox";
+        std::string more = joined(x.folder, t.time);
+        if (x.conflicts) more = joined(more, plural(x.conflicts, "conflict", "conflicts"));
+        if (x.problems) more = joined(more, plural(x.problems, "problem", "problems"));
+        icon_at(d, x.was_restore ? icon::undo : icon::sync, c.Min.x + px(size::icon) / 2, cy, color::muted);
+        numbers(d, fonts.medium, type::body, c.Min.x + px(size::wide), cy - px(size::pair), color::text, what, room);
+        numbers(d, fonts.regular, type::body, c.Min.x + px(size::wide), cy + px(size::pair), color::muted, more, room);
+        if (!x.can_restore) text(d, fonts.regular, type::body, c.Max.x - width(fonts.regular, type::body, "Backup deleted"), cy, color::dim, "Backup deleted");
+        else if (button("restore", {c.Max.x - bw, cy - k / 2, c.Max.x, cy + k / 2}, label, nullptr, Look::quiet, !restoring)) {
+            const std::string id = x.id;
+            ask({x.was_restore ? "Undo this restore?" : "Restore the cues from before this sync?",
+                 "The tracks this " + std::string(x.was_restore ? "restore" : "sync") + " changed get the cues they had before it. If you changed those cues since, that is replaced too. DJSync makes a new backup first, so you can undo this.",
+                 label, "Cancel", {}, [this, id] { backend->restore(id); }});
+        }
+        follow_focus(scroll_history_, at - rh, at);
+        divider(c.Min.x, c.Max.x, y + rh - line_px(size::hairline));
+        ImGui::PopID();
+    }
+    scroll_history_.draw();
+    ImGui::PopClipRect();
+}
+
+void App::settings_page(ImRect area) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const ImRect c = column(area);
+    header(c, "Settings", "Changes are saved at once.", 0);
+    const ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
+    const float rh = px(size::setting_row), sh = px(size::section), k = px(size::control);
+    ImGui::PushClipRect(v.Min, v.Max, true);
+    const float off = scroll_settings_.run("bar", v, sh * 3 + rh * 6 + px(size::page), rh);
+    float at = 0;
+    auto head = [&](const char* name) { section(c, v.Min.y + at - off, name); at += sh; divider(c.Min.x, c.Max.x, v.Min.y + at - off - line_px(size::hairline)); };
+    auto row = [&](const char* title, const std::string& s, float keep) {
+        const float y = v.Min.y + at - off, cy = ImFloor(y + rh / 2), room = c.GetWidth() - keep - px(size::page);
+        text(d, fonts.medium, type::body, c.Min.x, cy - px(size::pair), color::text, title, room);
+        text(d, fonts.regular, type::body, c.Min.x, cy + px(size::pair), color::muted, s, room);
+        divider(c.Min.x, c.Max.x, y + rh - line_px(size::hairline));
+        at += rh;
+        return cy;
+    };
+    auto keep_in_view = [&] { follow_focus(scroll_settings_, at - rh, at); };
+    auto choice = [&](const char* id, float cy, const Segment* s, int n, int now) { const int i = segments(id, {c.Max.x - segments_width(s, n), cy - k / 2}, s, n, now); keep_in_view(); return i != now ? i : -1; };
+
+    head("Syncing");
+    const Segment who[] = {{"Serato", -1, false}, {"rekordbox", -1, false}};
+    float cy = row("Main program", "If you change the same cue in both programs, this one wins.", segments_width(who, 2));
+    if (int i = choice("primary", cy, who, 2, int(settings.primary)); i >= 0) { settings.primary = Program(i); backend->settings_changed(); }
+    const float cw = button_width("Change"), aw = programs.chosen.empty() ? 0 : button_width("Use default") + px(size::gap);
+    cy = row("rekordbox library", programs.rekordbox.empty() ? "Not found. Choose its library file (master.db)." : programs.rekordbox, cw + aw);
+    if (aw > 0 && button("default", {c.Max.x - cw - aw, cy - k / 2, c.Max.x - cw - px(size::gap), cy + k / 2}, "Use default", nullptr, Look::plain)) backend->forget_rekordbox();
+    if (button("rb", {c.Max.x - cw, cy - k / 2, c.Max.x, cy + k / 2}, "Change", nullptr, Look::quiet)) backend->pick_rekordbox();
+    keep_in_view();
+    cy = row("Backups", "Before every sync, DJSync saves the old cues of each file and a copy of the rekordbox library.", button_width("Show backups"));
+    if (const float w = button_width("Show backups"); button("backups", {c.Max.x - w, cy - k / 2, c.Max.x, cy + k / 2}, "Show backups", nullptr, Look::quiet)) backend->open_backups();
+    keep_in_view();
+
+    head("Display");
+    const Segment how[] = {{"Same as Windows", -1, false}, {"On", -1, false}, {"Reduced", -1, false}};
+    cy = row("Animation", "Reduced keeps short fades and leaves out movement.", segments_width(how, 3));
+    if (int i = choice("motion", cy, how, 3, int(settings.motion)); i >= 0) { settings.motion = Motion(i); backend->settings_changed(); }
+    cy = row("Show frame times", "A small graph of how smoothly DJSync draws, for finding problems.", px(size::toggle_w));
+    if (toggle("frames", {c.Max.x, cy}, settings.frame_times)) { settings.frame_times = !settings.frame_times; frame_times.missed = 0; backend->settings_changed(); }
+    keep_in_view();
+
+    head("About");
+    row("DJSync " DJSYNC_VERSION, "Everything stays on this PC. Not made by or connected to Serato or AlphaTheta.", 0);
+    scroll_settings_.draw();
+    ImGui::PopClipRect();
+}
+
+} // namespace app

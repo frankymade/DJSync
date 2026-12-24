@@ -1,6 +1,6 @@
 #define DOCTEST_CONFIG_IMPLEMENT
 #include "fixtures.hpp"
-#include "core/engine.hpp"
+#include "core/rbxml.hpp"
 #include <cstring>
 #include <map>
 #include <thread>
@@ -368,7 +368,7 @@ TEST_CASE("a restored sync is not undone by the next one") {
     w.settled();
     // Restoring the restore.
     auto snaps = list_snapshots(w.root / "data" / "snapshots");
-    CHECK(Engine(w.root / "data", w.db).history().size() == 3);
+    CHECK(Engine(w.root / "data", w.db).history().size() == 4); // the restore has a line of its own
     CHECK(snaps.size() == 4);
 }
 
@@ -427,6 +427,13 @@ TEST_CASE("a sync can fail or be cancelled at any point and be finished later") 
         CHECK(r.cancelled);
         CHECK(r.to_serato == 1);
         CHECK(r.to_rekordbox == 0);
+    }
+    SUBCASE("cancelled before anything is written") { // it must not claim what it only planned
+        o.cancel = &cancel;
+        o.progress = [](const SyncProgress& p) { if (!strcmp(p.stage, "Reading rekordbox cues")) cancel = true; };
+        auto r = w.sync(o);
+        CHECK(r.cancelled);
+        CHECK(r.to_serato + r.to_rekordbox + r.conflicts == 0);
     }
     SUBCASE("rekordbox is used in the middle of the sync") {
         db = w.db;
@@ -490,6 +497,147 @@ TEST_CASE("only the M4A timing that was measured is used") {
 }
 
 // Slow to set up, so it only runs when asked for: djsync-tests -ns -tc="speed*"
+TEST_CASE("titles, artists and lengths are read from every kind of file") {
+    TempDir d;
+    auto frame = [](const char* id, uint8_t enc, const Bytes& text) { Bytes b; put(b, id); put_be32(b, uint32_t(text.size() + 1)); b.insert(b.end(), {0, 0, enc}); put(b, View(text)); return b; };
+    auto tag = [](const Bytes& f) { Bytes t{'I', 'D', '3', 3, 0, 0, 0, 0, uint8_t(f.size() >> 7), uint8_t(f.size() & 127)}; put(t, View(f)); return t; };
+    auto text = [](const char* s) { Bytes b; put(b, s); return b; };
+    auto look = [&](const char* name, const Bytes& b) { save(d.p / name, b); return SeratoProvider().read({d.p / name})[0]; };
+    // UTF-16 with a pair of surrogates, and Latin-1.
+    auto m = look("a.mp3", cat({tag(cat({frame("TIT2", 1, {0xFF, 0xFE, 0x1C, 0x59, 0x3D, 0xD8, 0x00, 0xDE}), frame("TPE1", 0, {'J', 'o', 's', 0xE9})})), mpeg_audio()}));
+    CHECK(m.title == "\xE5\xA4\x9C\xF0\x9F\x98\x80");
+    CHECK(m.artist == "Jos\xC3\xA9");
+    CHECK(m.seconds == doctest::Approx(20 * 417 * 8 / 128000.0));
+    auto w = look("a.wav", [] { Bytes f, c, b; put(c, "WAVE"); put(c, "fmt "); le32(c, 16); Bytes v; v.insert(v.end(), {1, 0, 2, 0}); le32(v, 44100); le32(v, 1000); v.insert(v.end(), {4, 0, 16, 0}); put(c, View(v));
+        put(c, "data"); le32(c, 2500); c.resize(c.size() + 2500); put(f, "INFOINAM"); le32(f, 3); put(f, "abc"); f.push_back(0); put(c, "LIST"); le32(c, uint32_t(f.size())); put(c, View(f)); put(b, "RIFF"); le32(b, uint32_t(c.size())); put(b, View(c)); return b; }());
+    CHECK(w.title == "abc");
+    CHECK(w.seconds == doctest::Approx(2.5));
+    CHECK(read_serato_tags((save(d.p / "a.flac", flac(100, true)), d.p / "a.flac")).title == "abc");
+    CHECK(read_serato_tags((save(d.p / "a.m4a", m4a(true, 50)), d.p / "a.m4a")).title == "hi");
+    // Damaged text never reaches the screen as it is.
+    CHECK(look("b.mp3", cat({tag(frame("TIT2", 3, {'a', '\n', 0xC3})), mpeg_audio()})).title == "a \xC3\x83");
+    CHECK(look("c.mp3", cat({tag(frame("TIT2", 1, {})), mpeg_audio()})).title == "");
+    CHECK(text("x").size() == 1);
+}
+
+TEST_CASE("the view of each track follows a sync") {
+    World w(3);
+    w.in_serato({{0, cue(0, 1000)}, {1, cue(1, 2000)}});
+    w.in_rekordbox({{1, cue(1, 5000, rb(0xCC0000))}});
+    w.in_rekordbox({{2, cue(2, 7000, rb(0xCC0000))}}, 1);
+    w.in_serato({{3, cue(3, 9000)}}, 2);
+    auto find = [&](const SyncReport& r, int i) { for (auto& v : r.views) if (v.file == w.songs[size_t(i)]) return v; FAIL("track missing"); return TrackView{}; };
+    SyncOptions p;
+    p.preview = true;
+    auto r = w.sync(p);
+    REQUIRE(r.views.size() == 3);
+    CHECK((find(r, 0).to_rekordbox == 0b11 && find(r, 0).to_serato == 0 && find(r, 0).conflict == 0b10));
+    CHECK((find(r, 1).to_serato == 0b100 && find(r, 1).in_rekordbox));
+    // The user picks rekordbox for the conflict, changes their mind twice, and syncs.
+    {
+        Engine e(w.root / "data", w.db);
+        auto v = find(r, 0);
+        e.choose(v.file, 1, v.serato[1], v.rekordbox[1], Side::rekordbox);
+        REQUIRE(e.conflicts().size() == 1);
+        CHECK((e.conflicts()[0].pending && e.conflicts()[0].winner == Side::rekordbox && e.conflicts()[0].title == "Title"));
+        e.clear_conflicts();
+        REQUIRE(e.conflicts().size() == 1); // not settled yet
+        int64_t id = e.conflicts()[0].id;
+        e.switch_conflict(id);
+        auto again = e.sync(w.music, p);
+        CHECK((find(again, 0).to_rekordbox == 0b11 && find(again, 0).conflict == 0));
+        e.switch_conflict(id);
+        again = e.sync(w.music, p);
+        CHECK((find(again, 0).to_serato == 0b10 && find(again, 0).to_rekordbox == 0b01 && find(again, 0).conflict == 0));
+    }
+    std::vector<TrackView> told;
+    SyncOptions o;
+    o.written = [&](const TrackView& v) { told.push_back(v); };
+    r = w.sync(o);
+    CHECK(told.size() == 4); // two files, then two tracks in rekordbox
+    for (auto& v : r.views) CHECK((v.to_serato | v.to_rekordbox | v.conflict) == 0);
+    for (auto& t : told) if (auto v = std::find_if(r.views.begin(), r.views.end(), [&](auto& x) { return x.file == t.file; }); t.to_rekordbox == 0) CHECK((v->serato == t.serato && v->rekordbox == t.rekordbox));
+    CHECK(w.serato()[1].ms == 5000);
+    CHECK(w.rekordbox()[1].ms == 5000);
+    { Engine e(w.root / "data", w.db); CHECK(!e.conflicts()[0].pending); e.clear_conflicts(); CHECK(e.conflicts().empty()); }
+    w.settled();
+    // One track alone.
+    w.in_serato({{5, cue(5, 1234)}}, 1);
+    w.in_serato({{5, cue(5, 1234)}}, 2);
+    SyncOptions one;
+    one.only = w.songs[1];
+    r = w.sync(one);
+    CHECK((r.views.size() == 1 && r.to_rekordbox == 1 && w.rekordbox(2).size() == 1));
+    // Stopped while the copy of the rekordbox library is edited: nothing is swapped in.
+    std::atomic<bool> stop = false;
+    SyncOptions s;
+    float part = 0;
+    s.cancel = &stop;
+    s.progress = [&](const SyncProgress& x) { CHECK(x.part >= part); part = x.part; if (std::string(x.stage) == "Writing rekordbox cues" && x.done) stop = true; };
+    r = w.sync(s);
+    CHECK((r.cancelled && r.rekordbox_problem.empty() && r.to_rekordbox == 0 && w.rekordbox(2).size() == 1));
+    CHECK(w.sync().to_rekordbox == 1);
+    w.settled();
+    // Without rekordbox the tracks can still be shown.
+    fs::remove(w.db);
+    r = w.sync(p);
+    CHECK((!r.rekordbox_problem.empty() && r.views.size() == 3 && r.views[0].serato == find(r, 0).serato));
+}
+
+TEST_CASE("synced folders are remembered, and a restore is listed and can be undone") {
+    World w(2);
+    w.in_serato({{0, cue(0, 1000)}});
+    Engine e(w.root / "data", w.db);
+    int64_t id = e.add_folder(w.music);
+    CHECK_THROWS_WITH(e.add_folder(w.music), doctest::Contains("already added"));
+    CHECK_THROWS_WITH(e.add_folder(w.music / "sub"), doctest::Contains("already part of"));
+    CHECK_THROWS_WITH(e.add_folder(w.root), doctest::Contains("inside this folder"));
+    CHECK_THROWS(e.add_folder(w.root / "nope"));
+    CHECK((e.folders().size() == 1 && e.folders()[0].synced.empty() && e.folders()[0].there));
+    auto r = e.sync(w.music, {});
+    e.mark_synced(id, true);
+    CHECK((!e.folders()[0].synced.empty() && e.folders()[0].waiting));
+    REQUIRE(e.history().size() == 1);
+    CHECK(e.history()[0].can_restore);
+    e.restore(e.history()[0].snapshot);
+    CHECK(w.rekordbox().empty());
+    REQUIRE(e.history().size() == 2);
+    CHECK((e.history()[0].was_restore && e.history()[0].can_restore));
+    e.restore(e.history()[0].snapshot);
+    CHECK(w.rekordbox().size() == 1);
+    fs::remove_all(e.history()[2].snapshot);
+    CHECK(!e.history()[2].can_restore);
+
+    // The folder moves. What both programs agreed on moves with it.
+    fs::rename(w.music, w.root / "Mus\xC3\xAF" "c");
+    CHECK(!e.folders()[0].there);
+    e.move_folder(id, w.root / "Mus\xC3\xAF" "c");
+    CHECK(e.folders()[0].there);
+    SyncOptions p;
+    p.preview = true;
+    r = e.sync(e.folders()[0].folder, p);
+    CHECK((r.tracks == 2 && r.read == 0 && r.not_in_rekordbox.size() == 2 && r.deletes == 0));
+    e.remove_folder(id);
+    CHECK(e.folders().empty());
+}
+
+TEST_CASE("tracks rekordbox does not know can be exported for it") {
+    TempDir d;
+    TrackView t{};
+    t.file = fs::path(u8"C:/M & M/caf\u00e9 #1.mp3");
+    t.title = "A <b> & \"c\"";
+    t.seconds = 60.4;
+    t.serato[2] = cue(2, 61005, 0xCC0000, "Dr\"op");
+    t.offset = 48;
+    export_rekordbox_xml(d.p / "x.xml", {t});
+    export_rekordbox_xml(d.p / "x.xml", {t}); // over an earlier one
+    Bytes b = load(d.p / "x.xml");
+    std::string s(b.begin(), b.end());
+    CHECK(s.find("Location=\"file://localhost/C:/M%20%26%20M/caf%C3%A9%20%231.mp3\"") != s.npos);
+    CHECK(s.find("Name=\"A &lt;b&gt; &amp; &quot;c&quot;\"") != s.npos);
+    CHECK(s.find("<POSITION_MARK Name=\"Dr&quot;op\" Type=\"0\" Start=\"61.053\" Num=\"2\" Red=\"230\" Green=\"40\" Blue=\"40\"/>") != s.npos);
+}
+
 TEST_CASE("speed with 5,000 tracks" * doctest::skip()) {
     World w(5000);
     w.in_serato({{0, cue(0, 1000)}, {1, cue(1, 2000)}, {2, cue(2, 3000)}, {5, cue(5, 4000)}});
@@ -610,4 +758,50 @@ int main(int argc, char** argv) {
         return 0;
     }
     return doctest::Context(argc, argv).run();
+}
+
+// Not a test: builds a library to try the app on. DJSYNC_TRY=<folder> DJSYNC_TRACKS=<n> djsync-tests -ns "-tc=make a library*"
+TEST_CASE("make a library to try" * doctest::skip()) {
+    char to[MAX_PATH] = "", count[16] = "300";
+    GetEnvironmentVariableA("DJSYNC_TRY", to, MAX_PATH);
+    GetEnvironmentVariableA("DJSYNC_TRACKS", count, 16);
+    REQUIRE(to[0]);
+    const fs::path root = to;
+    REQUIRE(!fs::exists(root));
+    rekordbox_exe = kNoRekordbox;
+    fs::create_directories(root / "Music" / "House");
+    static const char* a[] = {"Amber", "Signal", "Hollow", "Drift", "Copper", "Night", "Ribbon", "Parallel", "Ember", "Velvet", "Northern", "Echo"};
+    static const char* b[] = {"Avenue", "Motion", "Garden", "Circuit", "Weather", "Rooms", "Season", "Mirror", "Pressure", "Return", "Company"};
+    static const char* who[] = {"Marlo Venn", "Ines Okoro", "Halden & Rue", "Cassia Bloom", "Dario Menn", "Ode Marsh", "Pell"};
+    static const char* names[] = {"Intro", "Vocal", "Break", "Drop", "Break 2", "Drop 2", "Outro", "End"};
+    static const uint32_t serato_rgb[] = {0xCC0000, 0xCC8800, 0x0000CC, 0xCCCC00, 0x00CC00, 0xCC00CC, 0x00CCCC, 0x8800CC};
+    std::string sql = "DELETE FROM djmdContent; DELETE FROM contentCue;";
+    std::vector<LibEdit> edits;
+    for (int i = 0, n = atoi(count); i < n; i++) {
+        const std::string title = std::string(a[i % 12]) + " " + b[i % 11] + (i % 3 ? "" : " (Extended Mix)") + (i >= 132 ? " " + std::to_string(i / 132 + 1) : "");
+        const fs::path f = root / "Music" / "House" / (std::to_string(i) + " " + title + ".mp3");
+        const int seconds = 200 + i * 37 % 260;
+        auto frame = [](Bytes& t, const char* id, const std::string& s) { put(t, id); put_be32(t, uint32_t(s.size() + 1)); t.insert(t.end(), {0, 0, 0}); put(t, s.c_str()); };
+        Bytes tags, song, head = {0xFF, 0xFB, 0x90, 0x64};
+        frame(tags, "TIT2", title);
+        frame(tags, "TPE1", who[i % 7]);
+        put(song, "ID3"); song.insert(song.end(), {3, 0, 0, 0, 0, uint8_t(tags.size() >> 7), uint8_t(tags.size() & 127)});
+        put(song, View(tags));
+        head.resize(36); put(head, "Info"); put_be32(head, 1); put_be32(head, uint32_t(seconds * 44100 / 1152)); head.resize(417);
+        put(song, View(head));
+        Bytes quiet = {0xFF, 0xFB, 0x90, 0x64}; quiet.resize(417);
+        for (int k = 0; k < 8; k++) put(song, View(quiet));
+        save(f, song);
+        std::vector<CueEdit> cues, moved;
+        for (int p = 0; p < 3 + i % 6; p++) cues.push_back({p, cue(p, 400 + p * (seconds * 1000 / 9), serato_rgb[p], names[p])});
+        if (i % 40 != 9) sql += "INSERT INTO djmdContent (ID, FolderPath, Title, FileType, UUID) VALUES ('" + std::to_string(i + 1) + "','" + f.generic_string() + "','t',1,'u" + std::to_string(i) + "');";
+        if (i % 3 != 1) write_tags(f, edited(f, cues), {});                 // two of three have Serato cues
+        moved = cues;
+        if (i % 60 == 2) { auto& [pad, q] = moved[1]; q->ms += 9000; }                           // some differ
+        if ((i % 3 == 1 || i % 60 == 2) && i % 40 != 9) edits.push_back({f, moved});
+        if (i % 50 == 7) { Bytes x = load(f); x.resize(x.size() / 9); save(f, x); } // and some are damaged
+    }
+    make_db(root / "rekordbox", sql.c_str());
+    Snapshot s = Snapshot::create(root / "made");
+    for (auto& r : RekordboxProvider(root / "rekordbox" / "master.db", root / "look").write(s, edits)) CHECK(r.error == "");
 }

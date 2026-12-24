@@ -1,14 +1,18 @@
 // Draws the real screens offscreen, at any size and scaling, and saves pictures and films of them.
 //   djsync-shots <folder> [only names containing this]
-#include "app/app.hpp"
+#include "sample.hpp"
+#include "app/format.hpp"
 #include "ui/window.hpp"
 #include "backends/imgui_impl_dx11.h"
 #include <Windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <filesystem>
-#include <fstream>
+#include <memory>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 using namespace app;
@@ -19,12 +23,13 @@ struct Stage {
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<ID3D11Texture2D> tex, read;
     ComPtr<ID3D11RenderTargetView> rtv;
-    LibraryView view;
-    std::unique_ptr<SampleSync> sync;
+    App app;
+    SampleBackend backend{app};
+    LibraryView& view;
     FILE* film = nullptr;
     int films_every = 1, n = 0;
 
-    Stage(int lw, int lh, float s, int tracks) : w(int(lw * s)), h(int(lh * s)) {
+    Stage(int lw, int lh, float s, int tracks) : w(int(lw * s)), h(int(lh * s)), view(backend.add("House", "D:\\Music\\House", tracks)) {
         ui::scale = s;
         if (!ui::create_device(&dev, &ctx)) throw std::runtime_error("no graphics");
         D3D11_TEXTURE2D_DESC d{UINT(w), UINT(h), 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
@@ -36,9 +41,7 @@ struct Stage {
         ImGui_ImplDX11_Init(dev.Get(), ctx.Get());
         ui::reduced_motion = false;
         ui::shell = {};
-        fill_sample(view.lib, tracks);
-        view.changed();
-        sync = std::make_unique<SampleSync>(view);
+        app.open(1, false);
     }
     ~Stage() { if (film) _pclose(film); ImGui_ImplDX11_Shutdown(); ImGui::DestroyContext(); }
 
@@ -49,8 +52,8 @@ struct Stage {
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
         ui::anim::new_frame(dt);
-        sync->step(dt);
-        app::frame(view);
+        backend.step(dt);
+        app.frame();
         ImGui::Render();
         ImVec4 c = ImGui::ColorConvertU32ToFloat4(ui::color::canvas);
         ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
@@ -81,8 +84,51 @@ struct Stage {
     }
 };
 
+// Draws one shape on black and returns how far the middle of its ink is from where it should be, in pixels.
+static ImVec2 off_center(Stage& st, const std::function<void(ImDrawList*, float, float)>& draw, float cx, float cy) {
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = {float(st.w), float(st.h)};
+    ImGui_ImplDX11_NewFrame();
+    ImGui::NewFrame();
+    draw(ImGui::GetForegroundDrawList(), cx, cy);
+    ImGui::Render();
+    const float black[4] = {0, 0, 0, 1};
+    st.ctx->OMSetRenderTargets(1, st.rtv.GetAddressOf(), nullptr);
+    st.ctx->ClearRenderTargetView(st.rtv.Get(), black);
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    // The edges of the ink, counting a half-covered pixel as half.
+    std::vector<float> col(size_t(st.w)), row(size_t(st.h));
+    int y = 0;
+    st.pixels([&](const char* p, size_t len) { for (size_t x = 0; x < len / 4; x++) { const float v = uint8_t(p[x * 4]) / 255.0f; col[x] = ImMax(col[x], v); row[size_t(y)] = ImMax(row[size_t(y)], v); } y++; });
+    auto middle = [](const std::vector<float>& v) {
+        const float most = *std::max_element(v.begin(), v.end());
+        size_t a = 0, b = v.size() - 1;
+        while (v[a] < 0.08f * most) a++;
+        while (v[b] < 0.08f * most) b--;
+        return (float(a) + 1 - v[a] / most + float(b) + v[b] / most) / 2;
+    };
+    return {middle(col) - cx, middle(row) - cy};
+}
+static int check_icons() {
+    const std::vector<std::pair<const char*, const char*>> all = {{"back", ui::icon::back}, {"search", ui::icon::search}, {"close", ui::icon::close}, {"minimize", ui::icon::minimize}, {"maximize", ui::icon::maximize}, {"restore", ui::icon::restore}, {"check", ui::icon::check}, {"warning", ui::icon::warning}, {"clock", ui::icon::clock}, {"sync", ui::icon::sync}, {"down", ui::icon::down}, {"up", ui::icon::up}, {"folder", ui::icon::folder}, {"undo", ui::icon::undo}, {"unlinked", ui::icon::unlinked}, {"blocked", ui::icon::blocked}, {"lock", ui::icon::lock}, {"plus", ui::icon::plus}, {"more", ui::icon::more},
+        {"next", ui::icon::next}, {"trash", ui::icon::trash}, {"export", ui::icon::export_file}, {"right", ui::icon::right}};
+    int bad = 0;
+    for (float s : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f}) {
+        Stage st(100, 100, s, 0);
+        st.frame();
+        for (float size : {ui::size::icon_small, ui::size::icon, ui::size::icon + 2, ui::size::icon + 8})
+            for (auto& [name, glyph] : all) {
+                const ImVec2 o = off_center(st, [&](ImDrawList* d, float x, float y) { ui::icon_at(d, glyph, x, y, IM_COL32_WHITE, size); }, float(st.w / 2), float(st.h / 2));
+                if (ImFabs(o.x) > 1.0f || ImFabs(o.y) > 1.0f) { bad++; printf("%3.0f%% size %2.0f %-9s off by %+.2f, %+.2f px\n", s * 100, size, name, o.x, o.y); }
+            }
+    }
+    printf("%d icons off center\n", bad);
+    return bad != 0;
+}
+
 int main(int argc, char** argv) {
-    if (argc < 2) { puts("djsync-shots <folder> [filter]"); return 1; }
+    if (argc < 2) { puts("djsync-shots <folder> [filter]\ndjsync-shots --check"); return 1; }
+    if (std::string(argv[1]) == "--check") return check_icons();
     const std::filesystem::path dir = argv[1];
     const std::string only = argc > 2 ? argv[2] : "";
     std::filesystem::create_directories(dir);
@@ -97,41 +143,88 @@ int main(int argc, char** argv) {
     };
     auto settle = [](Stage& s) { s.run(0.6f); };
     auto chosen = [&](Stage& s) { s.view.select(0, false); settle(s); };
+    auto pick = [&](State st) { return [&, st](Stage& s) { auto& t = s.view.lib.tracks; s.view.select(int(std::find_if(t.begin(), t.end(), [&](auto& x) { return x.state == st; }) - t.begin()), false); settle(s); }; };
+    // Three folders in different states, lists, and any page.
+    auto world = [](Stage& s) {
+        auto& b = s.backend.add("Techno and other long nights out, the complete collection of everything", "E:\\Archive\\Very long folder names\\That go on and on\\And on\\Until nobody can read them\\Techno", 0);
+        auto& c = s.backend.add("Weddings", "D:\\Music\\Weddings", 90);
+        for (auto& t : c.lib.tracks) { t.rekordbox = t.serato; t.to_serato = t.to_rekordbox = t.conflict = 0; t.state = State::synced; }
+        c.changed();
+        b.phase = Phase::unavailable;
+        s.backend.fill_lists();
+    };
+    auto page = [&](Page p) { return [&, p](Stage& s) { world(s); s.app.go(p, false); settle(s); }; };
+    auto setup = [&](auto&& more) { return [&, more](Stage& s) { s.app.go(Page::setup, false); more(s); settle(s); }; };
     for (float k : {1.0f, 1.5f, 2.0f}) {
         const std::string p = std::to_string(int(k * 100)) + "-";
         shot(p + "ready", 1280, 840, k, 1248, settle);
         shot(p + "selected", 1280, 840, k, 1248, chosen);
         shot(p + "syncing", 1280, 840, k, 1248, [&](Stage& s) { settle(s); s.view.on_sync(); s.run(0.72f); });
         shot(p + "done", 1280, 840, k, 1248, [&](Stage& s) { settle(s); s.view.on_sync(); s.run(12); });
-        shot(p + "conflict", 1280, 840, k, 1248, [&](Stage& s) { s.view.select(2, false); settle(s); });
-        shot(p + "loading", 1280, 840, k, 1248, [&](Stage& s) { s.view.phase = Phase::loading; s.view.done = 512; s.view.total = 1248; settle(s); });
+        shot(p + "conflict", 1280, 840, k, 1248, pick(State::conflict));
+        shot(p + "skipped", 1280, 840, k, 1248, [&](Stage& s) { for (auto& t : s.view.lib.tracks) t.can_start_fresh = true; pick(State::blocked)(s); });
+        shot(p + "loading", 1280, 840, k, 1248, [&](Stage& s) { s.view.phase = Phase::loading; s.view.stage = "Reading Serato cues"; s.view.done = 512; s.view.total = 1248; s.view.part = 0.41f; settle(s); });
         shot(p + "empty", 1280, 840, k, 0, settle);
         shot(p + "unavailable", 1280, 840, k, 1248, [&](Stage& s) { s.view.phase = Phase::unavailable; settle(s); });
-        shot(p + "rekordbox-open", 1280, 840, k, 1248, [&](Stage& s) { s.view.rekordbox_open = true; for (auto& t : s.view.lib.tracks) if (t.state == State::pending && !t.to_serato) t.state = State::waiting; s.view.changed(); settle(s); });
-        shot(p + "no-results", 1280, 840, k, 1248, [&](Stage& s) { settle(s); s.click(1100, 162); ImGui::GetIO().AddInputCharactersUTF8("zzz"); settle(s); });
+        shot(p + "rekordbox-open", 1280, 840, k, 1248, [&](Stage& s) { s.view.lib.notice = "rekordbox is open. You can sync now. DJSync adds the cues to rekordbox when you close it."; for (auto& t : s.view.lib.tracks) if (t.state == State::pending && !t.to_serato) t.state = State::waiting; s.view.changed(); settle(s); });
+        shot(p + "no-results", 1280, 840, k, 1248, [&](Stage& s) { settle(s); s.click(1100, 162); ImGui::GetIO().AddInputCharactersUTF8("gypsy jungle"); settle(s); });
         shot(p + "smallest", 960, 620, k, 1248, chosen);
+        shot(p + "small-skipped", 960, 620, k, 1248, [&](Stage& s) { for (auto& t : s.view.lib.tracks) if (t.state == State::blocked) { t.can_start_fresh = true; t.note = explain("only the older Serato cue tag is present"); } pick(State::blocked)(s); s.app.toast("Tried again. The problem is still there."); s.run(0.6f); });
+        shot(p + "libraries", 1280, 840, k, 1248, page(Page::libraries));
+        shot(p + "libraries-busy", 1280, 840, k, 1248, [&](Stage& s) { world(s); s.app.go(Page::libraries, false); s.app.folders[2]->phase = Phase::loading; s.app.folders[2]->stage = "Reading Serato cues"; s.app.folders[2]->done = 41; s.app.folders[2]->total = 90; s.app.folders[2]->part = 0.45f; s.app.note = "2 items could not be restored:\nSlow Voltage.mp3: the file or its drive is missing.\nUndertow.mp3: another program is using it."; settle(s); s.view.on_sync(); s.run(0.8f); });
+        shot(p + "hello", 1280, 840, k, 0, [&](Stage& s) { s.app.go(Page::libraries, false); s.app.folders.clear(); s.run(1.5f); });
+        shot(p + "setup", 1280, 840, k, 0, setup([](Stage& s) { s.app.programs.rekordbox.clear(); }));
+        shot(p + "setup-chosen", 1280, 840, k, 0, setup([](Stage& s) { s.app.setup.folder = "D:\\Music\\House"; }));
+        shot(p + "setup-reading", 1280, 840, k, 0, setup([](Stage& s) { auto& p = s.app.setup; p.step = Preview::reading; p.folder = "D:\\Music\\House"; p.stage = "Reading Serato cues"; p.done = 512; p.total = 1248; p.part = 0.41f; }));
+        shot(p + "setup-preview", 1280, 840, k, 0, setup([](Stage& s) { s.backend.fill_preview(s.app); }));
+        shot(p + "setup-failed", 1280, 840, k, 0, setup([](Stage& s) { s.app.setup.step = Preview::failed; s.app.setup.folder = "D:\\Music\\House"; s.app.setup.problem = "this folder is already part of D:\\Music"; }));
+        shot(p + "conflicts", 1280, 840, k, 1248, page(Page::conflicts));
+        shot(p + "conflicts-none", 1280, 840, k, 0, [&](Stage& s) { s.app.go(Page::conflicts, false); settle(s); });
+        shot(p + "history", 1280, 840, k, 1248, page(Page::history));
+        shot(p + "history-none", 1280, 840, k, 0, [&](Stage& s) { s.app.go(Page::history, false); settle(s); });
+        shot(p + "settings", 1280, 840, k, 1248, page(Page::settings));
+        shot(p + "dialog", 1280, 840, k, 1248, [&](Stage& s) { world(s); s.app.ask({"This sync removes cues from 34 tracks", "Cues that you deleted in one program are deleted in the other too. In \xE2\x80\x9CHouse\xE2\x80\x9D that is more than usual, so nothing has been written yet. A backup is made first.", "Remove cues", "Do not sync", {"Slow Voltage (Extended Mix)", "Paper Lanterns", "Undertow", "Everything We Said on the Last Train Home Before the Lights Went Out (Tomas Reyl Extended Afterhours Remix)", "Salt Line", "a", "b", "c"}, {}}); settle(s); });
+        shot(p + "menu", 1280, 840, k, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(1090, 182); s.mouse(1000, 260); settle(s); });
+        shot(p + "toast", 1280, 840, k, 1248, [&](Stage& s) { world(s); s.app.toast("2 tracks could not be written.", "Show"); s.app.settings.frame_times = true; settle(s); });
+        shot(p + "fatal", 1280, 840, k, 0, [&](Stage& s) { s.app.fatal = "This data was saved by a newer version of DJSync."; settle(s); });
+        for (auto [n, pg] : {std::pair{"libraries", Page::libraries}, {"conflicts", Page::conflicts}, {"history", Page::history}, {"settings", Page::settings}}) shot(p + "small-" + n, 960, 620, k, 1248, page(pg));
+        shot(p + "small-setup", 960, 620, k, 0, setup([](Stage& s) { s.app.setup.folder = "D:\\Music\\House"; }));
+        shot(p + "small-preview", 960, 620, k, 0, setup([](Stage& s) { s.backend.fill_preview(s.app); }));
     }
     shot("large", 2560, 1400, 1, 5000, chosen);
+    shot("large-libraries", 2560, 1400, 1, 1248, page(Page::libraries));
+    shot("large-history", 2560, 1400, 1, 1248, page(Page::history));
     shot("maximized-1080", 1920, 1040, 1, 1248, chosen);
     shot("hover-cue", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.mouse(532, 250); s.run(0.3f); });
     shot("hover-button", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.mouse(1180, 92); s.run(0.3f); });
     shot("pressed-button", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.mouse(1180, 92); s.frame(); s.frame(); ImGui::GetIO().AddMouseButtonEvent(0, true); s.run(0.3f); });
     shot("focus-button", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); for (int i = 0; i < 6; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
+    shot("focus-row", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); for (int i = 0; i < 6; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
+    shot("focus-toggle", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::settings)(s); for (int i = 0; i < 12; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
     shot("keys-list", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.click(300, 500); for (int i = 0; i < 14; i++) s.press(ImGuiKey_DownArrow); s.run(0.3f); });
     shot("filter-conflicts", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.click(290, 162); s.run(0.6f); });
+    shot("filter-skipped", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.view.set_filter(3); s.run(0.6f); });
     shot("scrolled", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.mouse(600, 500); for (int i = 0; i < 8; i++) { ImGui::GetIO().AddMouseWheelEvent(0, -1); s.frame(); } s.run(0.6f); });
+    for (int i = 0; i < 3; i++) shot("caption-" + std::to_string(i), 1280, 840, 1, 0, [&](Stage& s) { settle(s); ui::shell.maximized = i == 1; s.mouse(1280 - 46 * float(i) - 23, 24); s.run(0.3f); });
     if (std::string("film").find(only) != std::string::npos || only == "film") {
         Stage s(1280, 840, 1, 260);
         s.frame();
-        s.run(0.6f);
+        world(s);
+        s.app.go(Page::libraries, false);
+        s.run(0.8f);
         s.record(dir / "film.mp4");
-        s.mouse(1000, 300); s.run(0.4f);
-        s.click(1180, 92);
+        s.mouse(600, 300); s.run(0.4f);
+        s.click(400, 182); s.run(0.8f);  // into the folder
+        s.click(1180, 92);               // sync
         s.mouse(1100, 420);
         s.run(4.2f);
         s.click(300, 340); s.run(0.8f);
         s.click(195, 162); s.run(0.7f);
         s.click(100, 162); s.run(0.7f);
+        s.click(250, 24); s.run(1.0f);   // Conflicts
+        s.click(340, 24); s.run(0.8f);   // History
+        s.click(1070, 200); s.run(0.9f);
+        s.press(ImGuiKey_Escape); s.run(0.6f);
         puts("film");
     }
     // The same motion must come out at any refresh rate, also when it is turned around halfway.

@@ -12,6 +12,8 @@ struct SeratoTags {
     std::optional<Bytes> markers2;
     std::vector<std::string> names;     // every Serato tag found, in file order
     std::vector<std::string> notes;     // oddities worth reporting
+    std::string title, artist;          // for showing the track; empty if the file does not say
+    double seconds = 0;                 // not for MP3, which has to be counted
     uint64_t audio_offset = 0;          // MP3 only: first byte after the ID3v2 tag
 };
 

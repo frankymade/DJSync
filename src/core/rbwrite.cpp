@@ -157,7 +157,7 @@ static int edit_track(const Db& d, const RbTrackEdit& t) {
     return changed;
 }
 
-std::vector<RbResult> apply_to_copy(const fs::path& copy, const std::vector<RbTrackEdit>& tracks) {
+std::vector<RbResult> apply_to_copy(const fs::path& copy, const std::vector<RbTrackEdit>& tracks, const Tick& tick) {
     std::vector<RbResult> out;
     Db d = Db::open_rekordbox(copy, true);
     if (auto why = why_read_only(d); !why.empty()) throw std::runtime_error(why);
@@ -173,6 +173,7 @@ std::vector<RbResult> apply_to_copy(const fs::path& copy, const std::vector<RbTr
         }
         d.exec("RELEASE track");
         out.push_back(r);
+        if (tick && !tick(out.size())) throw std::runtime_error("stopped");
     }
     d.exec("COMMIT");
     auto ok = d.query("PRAGMA integrity_check");

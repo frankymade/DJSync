@@ -1,4 +1,5 @@
 #include "core/library.hpp"
+#include "core/mpeg.hpp"
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
@@ -54,9 +55,18 @@ static fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(
 std::vector<LibTrack> SeratoProvider::read(const std::vector<fs::path>& files) {
     std::vector<LibTrack> out;
     for (auto& f : files) {
-        LibTrack t{f, {}, {}};
+        LibTrack t{};
+        t.file = f;
         try {
             SeratoTags s = read_serato_tags(f);
+            t.title = s.title;
+            t.artist = s.artist;
+            t.seconds = s.seconds;
+            if (s.container == "mp3")
+                try {
+                    MpegInfo m = read_mpeg_info(f, s.audio_offset);
+                    t.seconds = m.frames ? double(m.frames) * m.samples_per_frame / m.sample_rate : m.bitrate ? double(fs::file_size(long_path(f)) - m.first_frame) * 8 / (m.bitrate * 1000.0) : 0;
+                } catch (const std::exception&) {} // only the length is unknown then
             // A file that cannot be read is an error, never "no cues".
             t.cues = serato::hot_cues(marker_tags(s), s.container == "m4a");
             t.has_tags = s.markers1 || s.markers2;
@@ -68,7 +78,7 @@ std::vector<LibTrack> SeratoProvider::read(const std::vector<fs::path>& files) {
     return out;
 }
 
-std::vector<LibResult> SeratoProvider::write(Snapshot& snap, const std::vector<LibEdit>& edits) {
+std::vector<LibResult> SeratoProvider::write(Snapshot& snap, const std::vector<LibEdit>& edits, const Tick& tick) {
     std::vector<LibResult> out;
     for (auto& e : edits) {
         LibResult r{e.file, false, {}};
@@ -78,6 +88,7 @@ std::vector<LibResult> SeratoProvider::write(Snapshot& snap, const std::vector<L
         } catch (const FileError& x) { r.error = x.what(); r.in_use = x.in_use();
         } catch (const std::exception& x) { r.error = x.what(); }
         out.push_back(std::move(r));
+        if (tick && !tick(out.size())) break;
     }
     return out;
 }
@@ -119,7 +130,8 @@ std::vector<LibTrack> RekordboxProvider::read(const std::vector<fs::path>& files
     for (auto& t : tracks()) if (!t.path.empty()) by[path_key(from_utf8(t.path))].push_back(std::move(t));
     std::vector<LibTrack> out;
     for (auto& f : files) {
-        LibTrack t{f, {}, {}};
+        LibTrack t{};
+        t.file = f;
         auto it = by.find(path_key(f));
         if (it == by.end()) t.problem = kNotInCollection;
         else if (it->second.size() > 1) t.problem = "in the rekordbox collection twice";
@@ -134,7 +146,7 @@ std::vector<LibTrack> RekordboxProvider::read(const std::vector<fs::path>& files
     return out;
 }
 
-std::vector<LibResult> RekordboxProvider::write(Snapshot& snap, const std::vector<LibEdit>& edits) {
+std::vector<LibResult> RekordboxProvider::write(Snapshot& snap, const std::vector<LibEdit>& edits, const Tick& tick) {
     const std::string planned = state_;
     std::map<std::string, std::vector<RbTrack>> ids;
     for (auto& t : tracks()) if (!t.path.empty()) ids[path_key(from_utf8(t.path))].push_back(std::move(t));
@@ -158,7 +170,7 @@ std::vector<LibResult> RekordboxProvider::write(Snapshot& snap, const std::vecto
         at.push_back(out.size() - 1);
     }
     if (work.empty()) return out;
-    auto done = snap.write_rekordbox(db_, work);
+    auto done = snap.write_rekordbox(db_, work, tick);
     for (size_t i = 0; i < done.size(); i++) { out[at[i]].changed = done[i].changed > 0; out[at[i]].error = done[i].error; }
     return out;
 }

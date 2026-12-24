@@ -2,6 +2,7 @@
 #include "core/serato.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 
 namespace djsync {
@@ -41,6 +42,52 @@ Bytes unsync(View v) {
     }
     return o;
 }
+
+// Text for the screen: valid UTF-8, one line, no padding. Bytes that are not UTF-8 are read as Latin-1.
+std::string shown(std::string s) {
+    s.resize(std::min(s.find('\0'), s.size()));
+    bool ok = true;
+    for (size_t i = 0; i < s.size() && ok;) {
+        const uint8_t c = uint8_t(s[i]);
+        const size_t n = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+        ok = n && i + n <= s.size();
+        for (size_t k = 1; ok && k < n; k++) ok = (uint8_t(s[i + k]) & 0xC0) == 0x80;
+        i += std::max<size_t>(n, 1);
+    }
+    std::string o;
+    for (char ch : s) {
+        const uint8_t c = uint8_t(ch);
+        if (c < 0x20 || c == 0x7F) o += ' ';
+        else if (ok || c < 0x80) o += ch;
+        else { o += char(0xC0 | c >> 6); o += char(0x80 | (c & 0x3F)); }
+    }
+    while (!o.empty() && o.back() == ' ') o.pop_back();
+    return o.substr(std::min(o.find_first_not_of(' '), o.size()));
+}
+// An ID3 text frame: an encoding byte, then the text.
+std::string id3_shown(View f) {
+    if (f.empty()) return {};
+    const uint8_t enc = f[0];
+    f = f.subspan(1);
+    if (enc == 0 || enc == 3) return shown(std::string(f.begin(), f.end()));
+    bool big = enc == 2;
+    if (f.size() >= 2 && ((f[0] == 0xFF && f[1] == 0xFE) || (f[0] == 0xFE && f[1] == 0xFF))) { big = f[0] == 0xFE; f = f.subspan(2); }
+    std::string s;
+    auto unit = [&](size_t i) { return uint32_t(big ? f[i] << 8 | f[i + 1] : f[i + 1] << 8 | f[i]); };
+    for (size_t i = 0; i + 1 < f.size(); i += 2) {
+        uint32_t c = unit(i);
+        if (!c) break;
+        if (c >= 0xD800 && c < 0xDC00 && i + 3 < f.size()) { const uint32_t d = unit(i + 2); if (d >= 0xDC00 && d < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00); i += 2; } }
+        if (c >= 0xD800 && c < 0xE000) c = 0xFFFD;
+        if (c < 0x80) s += char(c);
+        else if (c < 0x800) { s += char(0xC0 | c >> 6); s += char(0x80 | (c & 63)); }
+        else if (c < 0x10000) { s += char(0xE0 | c >> 12); s += char(0x80 | (c >> 6 & 63)); s += char(0x80 | (c & 63)); }
+        else { s += char(0xF0 | c >> 18); s += char(0x80 | (c >> 12 & 63)); s += char(0x80 | (c >> 6 & 63)); s += char(0x80 | (c & 63)); }
+    }
+    return shown(s);
+}
+void first(std::string& to, std::string v) { if (to.empty()) to = std::move(v); }
+void length(SeratoTags& t, double s) { if (s > 0 && s < 1e6) t.seconds = s; }
 
 void store(SeratoTags& t, const std::string& name, Bytes data) {
     t.names.push_back(name);
@@ -98,16 +145,20 @@ void parse_id3(View tag, SeratoTags& t) {
             }
         }
         View f = r.take(n);
-        if (fourcc(h) != "GEOB") continue;
+        const std::string id = fourcc(h);
+        if (id != "GEOB" && id != "TIT2" && id != "TPE1") continue;
         uint8_t ff = h[9];
         bool packed = ver == 4 ? (ff & 0x0C) != 0 : (ff & 0xC0) != 0;
+        if (packed && id != "GEOB") continue;
         if (packed) { t.notes.push_back("compressed or encrypted GEOB skipped"); continue; }
         Bytes fixed;
         if (ver == 4) {
+            if (f.size() < 5 && (ff & 0x41)) continue;
             if (ff & 0x40) f = f.subspan(1);
             if (ff & 0x01) f = f.subspan(4);
             if (ff & 0x02) { fixed = unsync(f); f = fixed; }
         }
+        if (id != "GEOB") { first(id == "TIT2" ? t.title : t.artist, id3_shown(f)); continue; }
         Reader g(f);
         uint8_t enc = g.u8();
         g.cstr();
@@ -144,6 +195,12 @@ void parse_flac(File& f, uint64_t at, SeratoTags& t) {
         last = h[0] & 0x80;
         uint32_t n = uint32_t(h[1]) << 16 | uint32_t(h[2]) << 8 | h[3];
         at += 4;
+        if ((h[0] & 0x7F) == 0 && n >= 18) {
+            Bytes b = f.read(at, 18);
+            const uint32_t rate = uint32_t(b[10]) << 12 | uint32_t(b[11]) << 4 | b[12] >> 4;
+            const uint64_t samples = uint64_t(b[13] & 15) << 32 | Reader(View(b).subspan(14)).be32();
+            if (rate) length(t, double(samples) / rate);
+        }
         if ((h[0] & 0x7F) == 4) {
             Bytes b = f.read(at, n);
             Reader r(b);
@@ -155,6 +212,8 @@ void parse_flac(File& f, uint64_t at, SeratoTags& t) {
                 if (eq == s.npos) continue;
                 std::string key(s.substr(0, eq));
                 std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+                if (key == "TITLE") first(t.title, shown(std::string(s.substr(eq + 1))));
+                if (key == "ARTIST") first(t.artist, shown(std::string(s.substr(eq + 1))));
                 if (key.rfind("SERATO_", 0) == 0) store_wrapped(t, key, s.substr(eq + 1));
             }
         }
@@ -174,6 +233,19 @@ void parse_mp4(File& f, uint64_t at, uint64_t end, SeratoTags& t) {
         if (n < head || n > end - at) throw FormatError("MP4: bad atom size");
         if (type == "moov" || type == "udta" || type == "ilst") parse_mp4(f, at + head, at + n, t);
         else if (type == "meta") parse_mp4(f, at + head + 4, at + n, t);
+        else if (type == "mvhd" && n - head >= 32) {
+            Bytes b = f.read(at + head, 32);
+            Reader m(b);
+            const bool wide = m.be32() >> 24 == 1;
+            m.take(wide ? 16 : 8);
+            const uint32_t scale = m.be32();
+            const uint64_t units = wide ? m.be64() : m.be32();
+            if (scale) length(t, double(units) / scale);
+        }
+        else if ((type == "\xA9nam" || type == "\xA9" "ART") && n - head >= 16 && n - head < 65536) {
+            Bytes b = f.read(at + head, n - head);
+            if (fourcc(View(b).subspan(4)) == "data") first(type == "\xA9nam" ? t.title : t.artist, shown(std::string(b.begin() + 16, b.end())));
+        }
         else if (type == "----") {
             Bytes b = f.read(at + head, n - head);
             Reader a(b);
@@ -222,6 +294,7 @@ SeratoTags read_serato_tags(const std::filesystem::path& p) {
     bool wav = a == "RIFF" && c == "WAVE", aiff = a == "FORM" && (c == "AIFF" || c == "AIFC");
     if (wav || aiff) {
         t.container = wav ? "wav" : "aiff";
+        uint32_t bytes_per_second = 0;
         for (at = 12; at + 8 <= f.size();) {
             Bytes ch = f.read(at, 8);
             Reader r(View(ch).subspan(4));
@@ -231,6 +304,32 @@ SeratoTags read_serato_tags(const std::filesystem::path& p) {
                 t.notes.push_back("ID3 chunk id '" + id + "'");
                 Bytes tag = f.read(at + 8, n);
                 parse_id3(tag, t);
+            }
+            if (id == "fmt " && n >= 16) { Bytes b = f.read(at + 8, 16); Reader v(b); v.take(8); bytes_per_second = v.le32(); }
+            if (id == "data" && wav && bytes_per_second) length(t, double(n) / bytes_per_second);
+            if (id == "COMM" && aiff && n >= 18) {
+                Bytes b = f.read(at + 8, 18);
+                const uint32_t samples = Reader(View(b).subspan(2)).be32();
+                // The rate is an 80-bit float; its upper bits are plenty for a sample rate.
+                const int e = ((b[8] & 0x7F) << 8 | b[9]) - 16383;
+                const double rate = std::ldexp(double(Reader(View(b).subspan(10)).be32()), e - 31);
+                if (rate > 0) length(t, samples / rate);
+            }
+            if (id == "NAME" && aiff && n < 4096) first(t.title, shown([&] { Bytes b = f.read(at + 8, n); return std::string(b.begin(), b.end()); }()));
+            if (id == "AUTH" && aiff && n < 4096) first(t.artist, shown([&] { Bytes b = f.read(at + 8, n); return std::string(b.begin(), b.end()); }()));
+            if (id == "LIST" && wav && n >= 4 && n < 65536) {
+                Bytes b = f.read(at + 8, n);
+                Reader v(b);
+                if (fourcc(v.take(4)) == "INFO")
+                    while (v.left() >= 8) {
+                        const std::string k = fourcc(v.take(4));
+                        const uint32_t len = v.le32();
+                        if (len > v.left()) break;
+                        View x = v.take(len);
+                        if ((len & 1) && v.left()) v.take(1);
+                        if (k == "INAM") first(t.title, shown(std::string(x.begin(), x.end())));
+                        if (k == "IART") first(t.artist, shown(std::string(x.begin(), x.end())));
+                    }
             }
             at += 8 + n + (n & 1);
         }

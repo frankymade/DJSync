@@ -60,6 +60,7 @@ MpegInfo read_mpeg_info(const std::filesystem::path& p, uint64_t at) {
         if (id != "Xing" && id != "Info") return m;
         m.info_tag = id;
         uint32_t flags = Reader(all.subspan(x + 4, 4)).be32();
+        if (flags & 1) m.frames = Reader(all.subspan(x + 8, 4)).be32();
         size_t l = x + 8 + ((flags & 1) ? 4 : 0) + ((flags & 2) ? 4 : 0) + ((flags & 4) ? 100 : 0) + ((flags & 8) ? 4 : 0);
         m.encoder.assign(b.begin() + l, b.begin() + l + 9);
         m.enc_delay = b[l + 21] << 4 | b[l + 22] >> 4;

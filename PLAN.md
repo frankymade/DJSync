@@ -97,7 +97,13 @@ Measured on 5,000 small synthetic tracks: 0.6 s when nothing changed, 29 s for a
 ### Phase 3: UI and animation
 Theme and animation system, then one finished screen (Library detail), then the rest.
 
-Built so far: the window, theme, springs and tweens, and the Library detail screen on made-up tracks. Each track has two strips on one time line, Serato above rekordbox, so a difference is visible as a gap or a step. During a sync the missing cues travel from one strip to the other. `djsync-shots <folder>` draws every state offscreen at 100, 150 and 200% and records the sync. The rest waits for approval of the look.
+Done. Setup, Libraries, Library detail, Conflicts, History and Settings run on the real engine. Each track has two strips on one time line, Serato above rekordbox, so a difference is visible as a gap or a step. During a sync the missing cues travel from one strip to the other as they are written.
+
+- One worker thread owns the engine. The window thread gets finished results and never waits for a file.
+- If rekordbox is open, its cues wait and are added when its process ends. The app sleeps on the process handle.
+- `src/app/format.cpp` turns the exact cause of a skipped track into what happened and what to do next.
+- `djsync-shots <folder>` draws every screen and state offscreen at 100, 150 and 200% and records a film. `djsync-shots --check` measures that every icon is centered.
+- `DJSync --frame-log <file>` writes frame times and missed refreshes. Measured on Windows 10 (19045) at 120 Hz with 5,000 made-up tracks: 24.3 s of syncing, 2,940 frames, no missed refresh, longest frame 3.7 ms of work.
 
 ### Phase 4: tray
 Flyout, menu, start with Windows, auto-sync.

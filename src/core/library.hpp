@@ -11,6 +11,8 @@ struct LibTrack {
     std::string id;                   // the program's own ID for the track, if it has one
     bool has_tags = true;             // Serato: false when the file holds no cue tags at all
     int offset = 0;                   // Serato: how many ms later rekordbox counts the same moment
+    std::string title, artist;        // for showing the track
+    double seconds = 0;
 };
 struct LibEdit {
     std::filesystem::path file;
@@ -29,14 +31,14 @@ public:
     virtual const char* name() const = 0;
     // One entry per file, in the same order.
     virtual std::vector<LibTrack> read(const std::vector<std::filesystem::path>& files) = 0;
-    virtual std::vector<LibResult> write(Snapshot& snapshot, const std::vector<LibEdit>& edits) = 0;
+    virtual std::vector<LibResult> write(Snapshot& snapshot, const std::vector<LibEdit>& edits, const Tick& tick = {}) = 0;
 };
 
 class SeratoProvider : public LibraryProvider {
 public:
     const char* name() const override { return "Serato DJ Pro"; }
     std::vector<LibTrack> read(const std::vector<std::filesystem::path>& files) override;
-    std::vector<LibResult> write(Snapshot& snapshot, const std::vector<LibEdit>& edits) override;
+    std::vector<LibResult> write(Snapshot& snapshot, const std::vector<LibEdit>& edits, const Tick& tick = {}) override;
 };
 
 class RekordboxProvider : public LibraryProvider {
@@ -45,7 +47,7 @@ public:
     RekordboxProvider(std::filesystem::path db, std::filesystem::path scratch) : db_(std::move(db)), scratch_(std::move(scratch)) {}
     const char* name() const override { return "rekordbox"; }
     std::vector<LibTrack> read(const std::vector<std::filesystem::path>& files) override;
-    std::vector<LibResult> write(Snapshot& snapshot, const std::vector<LibEdit>& edits) override;
+    std::vector<LibResult> write(Snapshot& snapshot, const std::vector<LibEdit>& edits, const Tick& tick = {}) override;
     // The library rekordbox itself is set to use, or empty if it is not installed.
     static std::filesystem::path find_database();
     // After read(): why this database may only be read, or empty.

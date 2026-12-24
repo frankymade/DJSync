@@ -15,6 +15,7 @@ struct MpegInfo {
     std::string encoder;        // the 9 characters after the Xing fields
     uint16_t crc_stored = 0, crc_calc = 0;
     int enc_delay = -1;         // samples, from the LAME tag
+    uint32_t frames = 0;        // from the Xing or Info frame, 0 if unknown
     uint64_t first_frame = 0;
     TimingCase timing = TimingCase::NoInfoTag;
     bool vbr_header() const { return info_tag == "Xing"; }

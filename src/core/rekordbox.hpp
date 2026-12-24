@@ -77,8 +77,9 @@ struct RbResult {
     std::string error;                // set when this track was skipped; the others still go through
 };
 
+using Tick = std::function<bool(size_t done)>; // called after each track; false abandons the write
 // Works on a private copy. One transaction, then an integrity check. Throws if the whole write must be abandoned.
-std::vector<RbResult> apply_to_copy(const std::filesystem::path& copy, const std::vector<RbTrackEdit>& tracks);
+std::vector<RbResult> apply_to_copy(const std::filesystem::path& copy, const std::vector<RbTrackEdit>& tracks, const Tick& tick = {});
 
 // Copies master.db with its -wal and -shm files. `live`: rekordbox may be running; the -shm is left out, since SQLite rebuilds it.
 void copy_database(const std::filesystem::path& db, const std::filesystem::path& folder, bool live = false);

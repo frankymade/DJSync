@@ -5,9 +5,12 @@
 #include <Windows.h>
 #include <windowsx.h>
 #include <d3d11.h>
+#include <avrt.h>
 #include <dwmapi.h>
 #include <dxgi1_3.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <wrl/client.h>
 #include <chrono>
 
@@ -17,6 +20,7 @@ namespace ui {
 using Microsoft::WRL::ComPtr;
 
 Shell shell;
+FrameTimes frame_times;
 
 bool create_device(ID3D11Device** device, ID3D11DeviceContext** context, bool software) {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
@@ -47,6 +51,9 @@ bool in_frame = false, hidden = false;
 int wake = 0; // frames still to draw after the last event, so hover and focus settle
 std::chrono::steady_clock::time_point last;
 bool was_idle = true;
+float owed = 0; // time that passed and was not shown as motion yet
+Place* where = nullptr;
+constexpr UINT kWake = WM_APP + 1;
 
 UINT dpi_of(HWND h) {
     static auto f = reinterpret_cast<UINT(WINAPI*)(HWND)>(GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow"));
@@ -61,7 +68,21 @@ int resize_border() { UINT d = dpi_of(hwnd); return metric(SM_CYSIZEFRAME, d) + 
 void read_motion_setting() {
     BOOL on = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
-    reduced_motion = !on;
+    windows_reduces_motion = !on;
+}
+void read_refresh_rate() {
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof mi;
+    DEVMODEW m{};
+    m.dmSize = sizeof m;
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi) && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &m) && m.dmDisplayFrequency > 1) frame_times.refresh = 1.0f / float(m.dmDisplayFrequency);
+}
+void remember_place() {
+    if (!where || !hwnd || IsIconic(hwnd)) return;
+    WINDOWPLACEMENT p{sizeof p};
+    if (!GetWindowPlacement(hwnd, &p)) return;
+    const RECT& r = p.rcNormalPosition;
+    *where = {r.left, r.top, r.right - r.left, r.bottom - r.top, IsZoomed(hwnd) != 0};
 }
 
 bool create_graphics() {
@@ -71,12 +92,12 @@ bool create_graphics() {
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIFactory2> factory;
     if (FAILED(device.As(&dx)) || FAILED(dx->GetAdapter(&adapter)) || FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) return false;
-    dx->SetMaximumFrameLatency(1);
+    dx->SetMaximumFrameLatency(2); // one picture is always ready in advance, so a busy PC does not make the motion stutter
     DXGI_SWAP_CHAIN_DESC1 d{};
     d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     d.SampleDesc.Count = 1;
     d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    d.BufferCount = 2;
+    d.BufferCount = 3;
     d.Scaling = DXGI_SCALING_NONE;
     d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     if (FAILED(factory->CreateSwapChainForHwnd(device.Get(), hwnd, &d, nullptr, nullptr, &swap))) return false;
@@ -88,6 +109,17 @@ void recover_graphics() {
     ImGui_ImplDX11_Shutdown();
     for (int i = 0; i < 50 && !create_graphics(); i++) Sleep(100);
     wake = 3;
+}
+
+// Windows tells which refresh each picture was shown at.
+void count_missed(bool first) {
+    static UINT since = 0;
+    static DXGI_FRAME_STATISTICS seen{};
+    if (first) { swap->GetLastPresentCount(&since); seen = {}; }
+    DXGI_FRAME_STATISTICS s;
+    if (FAILED(swap->GetFrameStatistics(&s)) || s.PresentCount < since || s.PresentCount == seen.PresentCount) return;
+    if (seen.PresentCount) frame_times.missed += ImMax(0, int(s.PresentRefreshCount - seen.PresentRefreshCount) - int(s.PresentCount - seen.PresentCount));
+    seen = s;
 }
 
 void render() {
@@ -110,10 +142,18 @@ void render() {
     auto now = std::chrono::steady_clock::now();
     float dt = std::chrono::duration<float>(now - last).count();
     last = now;
+    if (!was_idle) { frame_times.interval[frame_times.at] = dt; }
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     // After a pause the elapsed time says nothing about the motion that starts now.
-    ImGui::GetIO().DeltaTime = was_idle ? 1 / 120.0f : ImClamp(dt, 0.0005f, 0.1f);
+    // Pictures reach the screen in even steps, even when this thread woke up a little early or late. So motion moves
+    // in whole refreshes, and the rest is carried over.
+    const float step = frame_times.refresh;
+    owed = was_idle ? 0 : owed + ImMin(dt, 0.1f);
+    const float steps = was_idle ? 1.0f : owed < -2 * step ? 0.0f : ImMax(1.0f, ImFloor(owed / step + 0.25f));
+    if (!was_idle) owed -= steps * step;
+    ImGui::GetIO().DeltaTime = ImClamp(steps * step, 0.0005f, 0.1f);
+    const bool first = was_idle;
     was_idle = false;
     ImGui::NewFrame();
     anim::new_frame(ImGui::GetIO().DeltaTime);
@@ -123,7 +163,10 @@ void render() {
     context->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
     context->ClearRenderTargetView(target.Get(), &c.x);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    frame_times.work[frame_times.at] = std::chrono::duration<float>(std::chrono::steady_clock::now() - now).count();
+    frame_times.at = (frame_times.at + 1) % IM_ARRAYSIZE(frame_times.work);
     HRESULT hr = swap->Present(1, 0);
+    count_missed(first);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) recover_graphics();
     if (hr == DXGI_STATUS_OCCLUDED) Sleep(50);
     in_frame = false;
@@ -215,18 +258,49 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_ENTERSIZEMOVE: SetTimer(h, 1, USER_TIMER_MINIMUM, nullptr); return 0; // Windows runs its own loop while dragging
     case WM_EXITSIZEMOVE: KillTimer(h, 1); return 0;
     case WM_TIMER: render(); return 0;
-    case WM_ACTIVATE: shell.active = LOWORD(w) != WA_INACTIVE; break;
+    case WM_ACTIVATE: shell.active = LOWORD(w) != WA_INACTIVE; shell.focused_now |= shell.active; break;
+    case kWake: return 0; // `wake` is set above
+    case WM_MOVE: read_refresh_rate(); return 0;
+    case WM_DISPLAYCHANGE: read_refresh_rate(); break;
     case WM_SETTINGCHANGE: read_motion_setting(); break;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: ValidateRect(h, nullptr); render(); return 0;
     case WM_SYSCOMMAND: if ((w & 0xFFF0) == SC_KEYMENU) return 0; break; // Alt alone must not freeze the window
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY: remember_place(); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }
 } // namespace
 
-int run_window(const wchar_t* title, const std::function<void()>& frame) {
+void wake_up() { if (hwnd) PostMessageW(hwnd, kWake, 0, 0); }
+
+static std::filesystem::path pick(bool save, bool folder, const wchar_t* title, const wchar_t* kind, const wchar_t* pattern, const wchar_t* name) {
+    ComPtr<IFileDialog> d;
+    if (FAILED(CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return {};
+    DWORD o = 0;
+    d->GetOptions(&o);
+    d->SetOptions(o | FOS_FORCEFILESYSTEM | (folder ? DWORD(FOS_PICKFOLDERS) : 0) | (save ? DWORD(FOS_OVERWRITEPROMPT) : DWORD(FOS_PATHMUSTEXIST)));
+    d->SetTitle(title);
+    if (pattern) { COMDLG_FILTERSPEC f{kind, pattern}; d->SetFileTypes(1, &f); }
+    if (name) { d->SetFileName(name); d->SetDefaultExtension(std::filesystem::path(name).extension().c_str() + 1); }
+    ComPtr<IShellItem> item;
+    PWSTR path = nullptr;
+    if (FAILED(d->Show(hwnd)) || FAILED(d->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return {};
+    std::filesystem::path p = path;
+    CoTaskMemFree(path);
+    return p;
+}
+std::filesystem::path pick_folder(const wchar_t* title) { return pick(false, true, title, nullptr, nullptr, nullptr); }
+std::filesystem::path pick_file(const wchar_t* title, const wchar_t* kind, const wchar_t* pattern) { return pick(false, false, title, kind, pattern, nullptr); }
+std::filesystem::path pick_save(const wchar_t* title, const wchar_t* kind, const wchar_t* pattern, const wchar_t* name) { return pick(true, false, title, kind, pattern, name); }
+void show_in_explorer(const std::filesystem::path& p) {
+    std::error_code e;
+    if (std::filesystem::is_directory(p, e)) { ShellExecuteW(hwnd, L"open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL); return; }
+    if (PIDLIST_ABSOLUTE id = ILCreateFromPathW(p.c_str())) { SHOpenFolderAndSelectItems(id, 0, nullptr, 0); ILFree(id); }
+}
+
+int run_window(const wchar_t* title, Place& place, const std::function<void()>& frame) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     read_motion_setting();
     setup_imgui();
     WNDCLASSEXW c{sizeof c};
@@ -239,7 +313,10 @@ int run_window(const wchar_t* title, const std::function<void()>& frame) {
     POINT cursor{};
     GetCursorPos(&cursor);
     MONITORINFO mi{sizeof mi};
-    GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &mi);
+    // Back to where it was, if that place is still on a screen.
+    const RECT was{place.x, place.y, place.x + place.w, place.y + place.h};
+    const bool known = place.w > 0 && MonitorFromPoint({place.x + place.w / 2, place.y + 24}, MONITOR_DEFAULTTONULL);
+    GetMonitorInfoW(known ? MonitorFromRect(&was, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &mi);
     CreateWindowExW(0, c.lpszClassName, title, WS_OVERLAPPEDWINDOW, mi.rcWork.left + 8, mi.rcWork.top + 8, 400, 300, nullptr, nullptr, c.hInstance, nullptr);
     if (!hwnd) return 1;
     scale = dpi_of(hwnd) / 96.0f;
@@ -256,10 +333,23 @@ int run_window(const wchar_t* title, const std::function<void()>& frame) {
     AdjustWindowRectEx(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0);
     const int w = ImMin(int(outer.right - outer.left), int(area.right - area.left)), h = ImMin(int(px(size::window_h) + outer.bottom - px(size::window_h)), int(area.bottom - area.top));
     SetWindowPos(hwnd, nullptr, area.left + (area.right - area.left - w) / 2, area.top + (area.bottom - area.top - h) / 2, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
+    if (known) {
+        WINDOWPLACEMENT p{sizeof p};
+        GetWindowPlacement(hwnd, &p);
+        p.rcNormalPosition = was;
+        p.showCmd = SW_HIDE;
+        SetWindowPlacement(hwnd, &p);
+    }
+    where = &place;
+    read_refresh_rate();
     draw_frame = frame;
     last = std::chrono::steady_clock::now();
     render(); // the first picture is ready before the window shows
-    ShowWindow(hwnd, SW_SHOWDEFAULT);
+    // Drawing needs little time, but at the right moment.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    DWORD task = 0;
+    AvSetMmThreadCharacteristicsW(L"Window Manager", &task);
+    ShowWindow(hwnd, place.maximized && known ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
     wake = 3;
 
     for (MSG msg{};;) {
@@ -274,9 +364,17 @@ int run_window(const wchar_t* title, const std::function<void()>& frame) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        if (!shell.later.empty()) {
+            auto run = std::move(shell.later);
+            shell.later.clear();
+            for (auto& f : run) f();
+            wake = 3;
+            was_idle = true;
+        }
         if (shell.minimize) { shell.minimize = false; ShowWindow(hwnd, SW_MINIMIZE); continue; }
         if (shell.toggle_maximize) { shell.toggle_maximize = false; ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE); continue; }
         if (shell.close) { shell.close = false; DestroyWindow(hwnd); continue; }
+        if (!GImGui->InputEventsQueue.empty()) wake = 3; // a quick burst of input is handled over several frames
         const bool busy = !hidden && (wake > 0 || anim::active() || ImGui::IsAnyMouseDown() || key_down());
         if (busy) { if (wake > 0) wake--; render(); continue; }
         // Nothing moves: sleep until something happens. A text cursor still has to blink.

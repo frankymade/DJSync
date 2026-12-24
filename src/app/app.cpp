@@ -1,63 +1,239 @@
 #include "app/app.hpp"
 #include "ui/window.hpp"
+#include <algorithm>
+#include <cstdio>
 
 namespace app {
 using namespace ui;
 
-void title_bar(ImRect r, int page, int conflicts) {
+LibraryView* App::find(int64_t id) {
+    for (auto& f : folders) if (f->lib.id == id) return f.get();
+    return nullptr;
+}
+LibraryView& App::add_view(int64_t id) {
+    auto v = std::make_unique<LibraryView>();
+    LibraryView* p = v.get();
+    p->lib.id = id;
+    p->phase = Phase::loading;
+    p->on_sync = [this, id] { backend->sync(id, false, ""); };
+    p->on_stop = [this, id] { backend->stop(id); };
+    p->on_retry = [this, id] { backend->check(id); };
+    p->on_back = [this] { go(Page::libraries, !by_keyboard()); };
+    p->on_export = [this, id] { backend->export_missing(id); };
+    p->on_choose = [this](const Track& t, Program w) { backend->choose(t.file, t.conflict, w); };
+    p->on_retry_track = [this, id](const Track& t) { backend->sync(id, false, t.file); };
+    p->on_start_fresh = [this](const Track& t) {
+        const std::string file = t.file;
+        ask({"Start fresh for this track?", "DJSync forgets what it knew about this track and treats it as new. The next sync adds missing cues on both sides and deletes none.", "Start fresh", "Cancel", {t.title}, [this, file] { backend->start_fresh(file); }});
+    };
+    folders.push_back(std::move(v));
+    return *p;
+}
+
+void App::go(Page p, bool animate) {
+    if (p == page_) return;
+    // Going deeper comes from the right and going back from the left. Screens on one level only fade.
+    auto depth = [](Page x) { return x == Page::library || x == Page::setup ? 1 : 0; };
+    from_ = float(depth(p) - depth(page_));
+    last_ = page_;
+    page_ = p;
+    entered_ = animate ? anim::now() : -1;
+    focus_page_ = true;
+    if (p == Page::setup) { setup = {}; setup_list_ = 0; }
+    if (last_ == Page::setup && setup.step == Preview::reading) backend->stop_preview();
+}
+void App::open(int64_t folder, bool animate) { open_ = folder; go(Page::library, animate); }
+void App::ask(Dialog d) { dialog_ = std::move(d); asking_ = focus_dialog_ = true; }
+void App::toast(const std::string& s, const char* action, std::function<void()> run) { toast_ = s; toast_action_ = action; toast_run_ = std::move(run); toast_until_ = anim::now() + time::toast; }
+
+int App::waiting_cues() const {
+    int n = 0;
+    for (auto& f : folders) if (f->phase == Phase::ready || f->phase == Phase::done) n += f->counts().cues;
+    return n;
+}
+void App::sync_all() { for (auto& f : folders) if ((f->phase == Phase::ready || f->phase == Phase::done) && f->counts().cues) backend->sync(f->lib.id, false, ""); }
+
+void App::title_bar(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     const float cy = ImFloor(r.GetCenter().y), on = anim::to(ImHashStr("active"), shell.active ? 1.0f : 0.0f, time::change);
     shell.controls.clear();
     // The mark: one cue, in both programs.
-    const float x = r.Min.x + px(size::page), bw = px(4), bh = px(12);
-    d->AddRectFilled({x, cy - px(9)}, {x + bw, cy - px(9) + bh}, mix(color::muted, color::text, on), px(radius::pill));
-    d->AddRectFilled({x + px(7), cy - px(3)}, {x + px(7) + bw, cy - px(3) + bh}, mix(color::muted, color::text, on), px(radius::pill));
-    float nx = text(d, fonts.display, type::brand, x + px(21), cy, mix(color::muted, color::text, on), "DJSync") + px(size::page);
-    const char* names[] = {"Libraries", "Conflicts", "History", "Settings"};
-    for (int i = 0; i < 4; i++) {
-        const std::string count = i == 1 && conflicts ? number(conflicts) : "";
-        const float w = ImCeil(width(fonts.medium, type::body, names[i])) + px(size::nav_pad) * 2 + (count.empty() ? 0 : digits_width(fonts.medium, type::body, count) + px(6));
-        ImRect b(nx, cy - px(16), nx + w, cy + px(16));
-        Hit h = hit(names[i], b);
+    const float x = r.Min.x + px(size::page), bw = px(size::cue_w), bh = px(size::cue_h), off = px(size::cue_h) / 4;
+    const ImU32 ink = mix(color::muted, color::text, on);
+    d->AddRectFilled({x, cy - off - bh / 2}, {x + bw, cy - off + bh / 2}, ink, px(radius::pill));
+    d->AddRectFilled({x + bw + off, cy + off - bh / 2}, {x + bw * 2 + off, cy + off + bh / 2}, ink, px(radius::pill));
+    float nx = text(d, fonts.display, type::brand, x + px(size::brand_x), cy, ink, "DJSync") + px(size::page);
+    struct Item { const char* name; Page page; };
+    const Item items[] = {{"Libraries", Page::libraries}, {"Conflicts", Page::conflicts}, {"History", Page::history}, {"Settings", Page::settings}};
+    const int open = int(std::count_if(conflicts.begin(), conflicts.end(), [](auto& c) { return c.kind == ConflictRow::open; }));
+    const Page here = page_ == Page::library || page_ == Page::setup ? Page::libraries : page_;
+    for (auto& [name, page] : items) {
+        const std::string count = page == Page::conflicts && open ? number(open) : "";
+        const float w = ImCeil(width(fonts.medium, type::body, name)) + px(size::nav_pad) * 2 + (count.empty() ? 0 : digits_width(fonts.medium, type::body, count) + px(size::badge_gap));
+        const ImRect b(nx, cy - px(size::nav_h) / 2, nx + w, cy + px(size::nav_h) / 2);
+        Hit h = hit(name, b, !asking_ && fatal.empty());
         shell.controls.push_back(b);
-        const float cur = anim::to(h.id ^ 0x3u, i == page ? 1.0f : 0.0f, time::change);
-        const float e = text(d, fonts.medium, type::body, nx + px(size::nav_pad), cy, mix(mix(color::muted, color::soft, h.hover), color::text, cur), names[i]);
-        if (!count.empty()) digits(d, fonts.medium, type::body, e + px(6), cy, color::accent, count);
+        const float cur = anim::to(h.id ^ 0x3u, page == here ? 1.0f : 0.0f, time::change);
+        const float e = text(d, fonts.medium, type::body, nx + px(size::nav_pad), cy, mix(mix(color::muted, color::soft, h.hover), color::text, cur), name);
+        if (!count.empty()) digits(d, fonts.medium, type::body, e + px(size::badge_gap), cy, color::accent, count);
         focus_ring(d, h, radius::control);
+        if (h.clicked) go(page, !by_keyboard());
         nx += w;
     }
     const float bwidth = px(size::caption_w);
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    auto caption = [&](const char* id, int from_right, const char* glyph, bool close) {
-        ImRect b(r.Max.x - bwidth * float(from_right), r.Min.y, r.Max.x - bwidth * float(from_right - 1), r.Max.y);
+    auto caption = [&](const char* id, int from_right, int glyph) {
+        const ImRect b(r.Max.x - bwidth * float(from_right), r.Min.y, r.Max.x - bwidth * float(from_right - 1), r.Max.y);
         Hit h = hit(id, b);
         shell.controls.push_back(b);
-        d->AddRectFilled(b.Min, b.Max, fade(close ? color::close_hover : color::fill, h.hover));
-        icon_at(d, glyph, b.GetCenter().x, cy, mix(mix(color::dim, color::soft, on), color::text, h.hover), size::icon_small);
+        const ImU32 plate = glyph == 3 ? color::close_hover : color::fill;
+        d->AddRectFilled(b.Min, b.Max, fade(mix(plate, color::line_hover, h.press * (glyph == 3 ? color::close_press : 1.0f)), h.hover));
+        caption_icon(d, glyph, b.GetCenter(), mix(mix(color::dim, color::soft, on), color::text, h.hover));
         return h;
     };
-    if (caption("minimize", 3, icon::minimize, false).clicked) shell.minimize = true;
-    shell.maximize_button = caption("maximize", 2, shell.maximized ? icon::restore : icon::maximize, false).r;
-    if (caption("close", 1, icon::close, true).clicked) shell.close = true;
+    if (caption("minimize", 3, 0).clicked) shell.minimize = true;
+    shell.maximize_button = caption("maximize", 2, shell.maximized ? 2 : 1).r;
+    if (caption("close", 1, 3).clicked) shell.close = true;
     ImGui::PopItemFlag();
-    d->AddRectFilled({r.Min.x, r.Max.y - line_px(1)}, r.Max, color::line);
+    divider(r.Min.x, r.Max.x, r.Max.y - line_px(size::hairline));
 }
 
-void frame(LibraryView& view) {
+void App::dialog(ImRect r) {
+    const float in = anim::to(ImHashStr("dialog"), asking_ ? 1.0f : 0.0f, asking_ ? time::dialog : time::dialog_out);
+    if (in <= 0) return;
+    ImGui::SetNextWindowPos(r.Min);
+    ImGui::SetNextWindowSize(r.GetSize());
+    if (focus_dialog_) ImGui::SetNextWindowFocus();
+    ImGui::Begin("##dialog", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground | (asking_ ? 0 : ImGuiWindowFlags_NoInputs));
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(r.Min, r.Max, fade(color::backdrop, in));
+    const float pad = px(size::dialog_pad), w = ImMin(px(size::dialog_w), r.GetWidth() - pad * 2), tw = w - pad * 2, line = px(size::line), c = px(size::control);
+    const size_t shown = ImMin(dialog_.items.size(), size_t(5));
+    const float bh = paragraph_height(fonts.regular, type::body, dialog_.body, tw);
+    const float lh = shown ? px(size::step) + line * float(shown + (dialog_.items.size() > shown)) : 0;
+    const float h = pad * 2 + line + px(size::gap) + bh + lh + px(size::page) + c;
+    const ImVec2 p(ImFloor(r.GetCenter().x - w / 2), ImFloor(r.GetCenter().y - h / 2));
+    Group g = group();
+    shadow(d, {p, p + ImVec2(w, h)}, radius::panel, 1);
+    d->AddRectFilled(p, p + ImVec2(w, h), color::surface, px(radius::panel));
+    d->AddRect(p, p + ImVec2(w, h), color::line_hover, px(radius::panel), line_px(size::hairline));
+    const float x = p.x + pad;
+    float y = p.y + pad;
+    text(d, fonts.semibold, type::strong, x, y + line / 2, color::text, dialog_.title, tw);
+    y = paragraph(d, fonts.regular, type::body, x, y + line + px(size::gap), color::soft, dialog_.body, tw);
+    if (shown) y += px(size::step);
+    for (size_t i = 0; i < shown; i++, y += line) text(d, fonts.regular, type::body, x, y + line / 2, color::text, dialog_.items[i], tw);
+    if (dialog_.items.size() > shown) text(d, fonts.regular, type::body, x, y + line / 2, color::muted, "and " + number(int(dialog_.items.size() - shown)) + " more", tw);
+    // The safe answer is the one Enter gives.
+    const float by = p.y + h - pad - c, yw = button_width(dialog_.confirm.c_str()), nw = button_width(dialog_.cancel.c_str()), right = p.x + w - pad;
+    if (focus_dialog_) { ImGui::SetKeyboardFocusHere(); focus_dialog_ = false; }
+    const bool no = button("no", {right - yw - px(size::gap) - nw, by, right - yw - px(size::gap), by + c}, dialog_.cancel.c_str(), nullptr, Look::quiet);
+    const bool yes = button("yes", {right - yw, by, right, by + c}, dialog_.confirm.c_str(), nullptr, Look::primary);
+    end(g, in, {}, reduced_motion ? 1.0f : ImLerp(size::dialog_from, 1.0f, in), r.GetCenter());
+    if (asking_ && (yes || no || ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+        asking_ = false;
+        focus_page_ = true;
+        if (yes && dialog_.yes) dialog_.yes();
+    }
+    ImGui::End();
+}
+
+void App::toasts(ImRect r) {
+    const bool on = !toast_.empty() && anim::now() < toast_until_;
+    auto* v = page() == Page::library ? find(open_) : nullptr;
+    const float under = v ? v->panel() : 0; // never over the details of a track
+    const float in = anim::to(ImHashStr("toast"), on ? 1.0f : 0.0f, on ? time::enter : time::dialog_out);
+    if (in <= 0) return;
+    if (on) anim::keep_moving(); // it has to leave by itself
+    const float pad = px(size::pad), h = px(size::toast_h), action = toast_action_ ? ImCeil(width(fonts.medium, type::body, toast_action_)) + px(size::step) * 2 : 0;
+    const float tw = ImMin(width(fonts.regular, type::body, toast_) + 1, ImMin(px(size::toast_max), r.GetWidth() - px(size::page) * 2) - pad * 2 - action), w = ImCeil(tw) + pad * 2 + (action ? action - px(size::gap) + px(size::half) : 0);
+    const ImVec2 p(ImFloor(r.GetCenter().x - w / 2), ImFloor(r.Max.y - px(size::toast_up) - h - under));
+    ImGui::SetNextWindowPos(p);
+    ImGui::SetNextWindowSize({w, h});
+    ImGui::Begin("##toast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing | (on ? 0 : ImGuiWindowFlags_NoInputs));
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    Group g = group();
+    ImGui::PushClipRect(r.Min, r.Max, false);
+    shadow(d, {p, p + ImVec2(w, h)}, radius::control, 1);
+    d->AddRectFilled(p, p + ImVec2(w, h), color::raised, px(radius::control));
+    d->AddRect(p, p + ImVec2(w, h), color::line_hover, px(radius::control), line_px(size::hairline));
+    text(d, fonts.regular, type::body, p.x + pad, p.y + h / 2, color::text, toast_, tw);
+    if (toast_action_) {
+        const float in_x = p.x + w - action - px(size::half), top = p.y + ImFloor((h - px(size::control)) / 2);
+        if (button("action", {in_x, top, in_x + action, top + px(size::control)}, toast_action_, nullptr, Look::plain)) { toast_until_ = 0; if (toast_run_) toast_run_(); }
+    }
+    if (ImGui::IsWindowHovered()) toast_until_ = ImMax(toast_until_, anim::now() + 1); // still being read
+    ImGui::PopClipRect();
+    end(g, in, {0, reduced_motion ? 0 : px(size::rise) * (1 - in)});
+    ImGui::End();
+}
+
+void App::overlay() {
+    if (!settings.frame_times) return;
+    ImDrawList* d = ImGui::GetForegroundDrawList();
+    const auto& f = frame_times;
+    constexpr int n = IM_ARRAYSIZE(f.interval);
+    const float w = px(size::overlay_w), h = px(size::overlay_h), pad = px(size::step), line = px(size::line);
+    const ImVec2 full = ImGui::GetIO().DisplaySize, p(full.x - w - px(size::pad), full.y - h - px(size::pad));
+    d->AddRectFilled(p, p + ImVec2(w, h), color::recessed, px(radius::small));
+    d->AddRect(p, p + ImVec2(w, h), color::line, px(radius::small), line_px(size::hairline));
+    float most = 0, sum = 0, work = 0;
+    for (int i = 0; i < n; i++) { most = ImMax(most, f.interval[i]); sum += f.interval[i]; work = ImMax(work, f.work[i]); }
+    char b[96];
+    snprintf(b, sizeof b, "%.1f ms   slowest %.1f   work %.1f   missed %d", sum / n * 1000, most * 1000, work * 1000, f.missed);
+    digits(d, fonts.regular, type::eyebrow, p.x + pad, p.y + pad + line / 4, color::soft, b);
+    const float bw = (w - pad * 2) / n, base = p.y + h - pad, room = h - pad * 2 - line, budget = f.refresh;
+    for (int i = 0; i < n; i++) {
+        const float v = f.interval[(f.at + i) % n], bar = ImMin(room, room * v / (budget * 3)), x = p.x + pad + bw * float(i);
+        d->AddRectFilled({x, base - bar}, {x + ImMax(1.0f, bw - 0.5f), base}, v > budget * 1.5f ? color::accent : color::dim);
+    }
+    d->AddRectFilled({p.x + pad, base - room / 3}, {p.x + w - pad, base - room / 3 + 1}, color::line_hover);
+}
+
+void App::frame() {
+    if (backend) backend->pump();
+    reduced_motion = settings.motion == Motion::reduced || (settings.motion == Motion::windows && windows_reduces_motion);
+    if (page_ == Page::library && !find(open_)) go(Page::libraries, false);
+    for (auto& f : folders) { f->primary = settings.primary; f->tick(page_ == Page::library && f->lib.id == open_); }
+
     const ImVec2 full = ImGui::GetIO().DisplaySize;
+    const float top = px(size::title_bar);
+    const ImRect body(0, top, full.x, full.y);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground;
     ImGui::SetNextWindowPos({0, 0});
     ImGui::SetNextWindowSize(full);
-    ImGui::Begin("DJSync", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground);
-    const float top = px(size::title_bar);
-    ImRect body(0, top, full.x, full.y);
-    int conflicts = 0;
-    for (auto& t : view.lib.tracks) conflicts += t.state == State::conflict;
-    title_bar({0, 0, full.x, top}, 0, conflicts);
-    view.draw(body);
-    // The screen comes in once: a short fade, no waiting.
-    const float in = anim::enter(ImHashStr("screen"), time::enter);
-    if (in < 1) ImGui::GetWindowDrawList()->AddRectFilled(body.Min, body.Max, fade(color::canvas, 1 - in));
+    if (focus_page_ && !asking_) { ImGui::SetNextWindowFocus(); focus_page_ = false; }
+    ImGui::Begin("DJSync", nullptr, flags);
+    title_bar({0, 0, full.x, top});
+    ImGui::BeginDisabled(asking_);
+    if (!asking_ && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape) && (page_ == Page::library || page_ == Page::setup) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        LibraryView* v = page_ == Page::library ? find(open_) : nullptr;
+        if (!v || !v->escape()) go(Page::libraries, false);
+    }
+
+    // A screen comes in with a short fade. Its controls work from the first frame.
+    ImGui::PushID(int(page_));
+    ImGui::PushClipRect(body.Min, body.Max, true);
+    Group g = group();
+    if (!fatal.empty()) message(body, icon::warning, "DJSync cannot start", fatal, "Close DJSync", [] { shell.close = true; });
+    else switch (page_) {
+    case Page::libraries: libraries(body); break;
+    case Page::library: find(open_)->draw(body); break;
+    case Page::setup: setup_page(body); break;
+    case Page::conflicts: conflicts_page(body); break;
+    case Page::history: history_page(body); break;
+    case Page::settings: settings_page(body); break;
+    }
+    const float t = entered_ < 0 ? 1.0f : ImSaturate(float(anim::now() - entered_) / time::page), in = ease_out(t);
+    if (t < 1) { anim::keep_moving(); end(g, in, {reduced_motion ? 0 : px(size::pad) * from_ * (1 - in), reduced_motion || from_ != 0 ? 0 : px(size::rise) * (1 - in)}); }
+    ImGui::PopClipRect();
+    ImGui::PopID();
+    ImGui::EndDisabled();
     ImGui::End();
+    dialog(body);
+    toasts(body);
+    overlay();
 }
 
 } // namespace app

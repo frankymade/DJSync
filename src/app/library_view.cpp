@@ -8,24 +8,26 @@
 namespace app {
 using namespace ui;
 
-std::string number(int n) {
-    std::string s = std::to_string(n);
-    for (int i = int(s.size()) - 3; i > 0; i -= 3) s.insert(size_t(i), ",");
-    return s;
+static int bits(uint8_t v) { int n = 0; for (; v; v &= uint8_t(v - 1)) n++; return n; }
+static bool same(const std::optional<Cue>& a, const std::optional<Cue>& b) { return a.has_value() == b.has_value() && (!a || (ImFabs(a->at - b->at) < 0.05f && a->name == b->name)); }
+std::string changes(const Track& t) {
+    const int s = bits(t.to_serato), r = bits(t.to_rekordbox);
+    if (s && r) return std::to_string(r) + " to rekordbox, " + std::to_string(s) + " to Serato";
+    return s ? std::to_string(s) + " to Serato" : std::to_string(r) + " to rekordbox";
 }
-std::string clock(float t, bool tenths) {
-    char b[32];
-    int n = int(t * 10 + 0.5f);
-    if (tenths) snprintf(b, sizeof b, "%d:%02d.%d", n / 600, n / 10 % 60, n % 10);
-    else snprintf(b, sizeof b, "%d:%02d", int(t + 0.5f) / 60, int(t + 0.5f) % 60);
-    return b;
+static std::string pads(uint8_t v) {
+    std::string s;
+    const int n = bits(v);
+    for (int p = 0, k = 0; p < 8; p++) if (v >> p & 1) { s += (k ? k == n - 1 ? " and " : ", " : "") + std::string(1, char('A' + p)); k++; }
+    return (n == 1 ? "Pad " : "Pads ") + s;
 }
-static std::string plural(int n, const char* one, const char* many) { return number(n) + " " + (n == 1 ? one : many); }
-static int differing(const Track& t, int* serato = nullptr) {
-    int n = 0, s = 0;
-    for (int i = 0; i < 8; i++) if (t.serato[i] != t.rekordbox[i]) { n++; s += t.to_serato >> i & 1; }
-    if (serato) *serato = s;
-    return n;
+void divider(float x0, float x1, float y) { ImGui::GetWindowDrawList()->AddRectFilled({x0, y}, {x1, y + line_px(size::hairline)}, color::line); }
+void progress_line(ImGuiID id, float x0, float x1, float y, bool on, float part) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float busy = anim::to(id, on ? 1.0f : 0.0f, time::change), x = anim::spring(id + 1, part, time::segment), h = line_px(size::rail_h);
+    if (busy <= 0) return;
+    d->AddRectFilled({x0, y}, {x1, y + h}, fade(color::rail, busy), h / 2);
+    if (x > 0.001f) d->AddRectFilled({x0, y}, {ImFloor(ImLerp(x0, x1, ImSaturate(x))), y + h}, fade(color::text, busy), h / 2);
 }
 // Case is ignored for basic Latin letters; other scripts match exactly.
 static bool contains(const std::string& s, const std::string& lower) {
@@ -34,13 +36,17 @@ static bool contains(const std::string& s, const std::string& lower) {
 
 void LibraryView::recount() {
     count_ = {};
-    cues_ = 0;
     for (auto& t : lib.tracks) {
-        count_[0]++;
-        if (t.state == State::pending || t.state == State::waiting) { count_[1]++; cues_ += differing(t); }
-        if (t.state == State::conflict) count_[2]++;
-        if (t.state == State::missing || t.state == State::blocked) count_[3]++;
+        count_.tracks++;
+        if (t.state == State::missing || t.state == State::blocked) { count_.skipped++; count_.missing += t.state == State::missing; continue; }
+        count_.cues += bits(t.to_serato) + (lib.queued && t.state == State::waiting ? 0 : bits(t.to_rekordbox));
+        count_.to_sync += t.state == State::pending || t.state == State::waiting;
+        count_.conflicts += t.state == State::conflict;
     }
+}
+void LibraryView::reindex() {
+    index_.clear();
+    for (int i = 0; i < int(lib.tracks.size()); i++) index_[lib.tracks[size_t(i)].file] = i;
 }
 void LibraryView::refilter(bool animate) {
     std::string q = query_;
@@ -52,38 +58,79 @@ void LibraryView::refilter(bool animate) {
             || (filter_ == 3 && (t.state == State::missing || t.state == State::blocked));
         if (in && (q.empty() || contains(t.title, q) || contains(t.artist, q))) shown_.push_back(i);
     }
-    scroll_ = {};
-    scroll_jump_ = true;
+    if (std::find(shown_.begin(), shown_.end(), selected_) == shown_.end()) selected_ = -1; // no details of a track that is not in the list
+    scroll_.go(0);
     fresh_.clear();
     glide_until_ = animate ? anim::now() + time::change : 0;
 }
-void LibraryView::changed() { flights_.clear(); selected_ = -1; recount(); refilter(false); }
+void LibraryView::changed() { flights_.clear(); queue_.clear(); after_.reset(); selected_ = -1; recount(); reindex(); refilter(false); }
+void LibraryView::replace(Library&& now) {
+    const std::string chosen = selected_ >= 0 ? lib.tracks[size_t(selected_)].file : "";
+    const float y = scroll_.at();
+    std::unordered_map<std::string, Flight> air;
+    for (auto& [i, f] : flights_) air[lib.tracks[size_t(i)].file] = f;
+    lib = std::move(now);
+    recount();
+    reindex();
+    auto it = index_.find(chosen);
+    selected_ = chosen.empty() || it == index_.end() ? -1 : it->second;
+    refilter(false);
+    scroll_.go(y);
+    flights_.clear();
+    for (auto& [file, f] : air) if (auto k = index_.find(file); k != index_.end()) flights_[k->second] = f;
+}
+void LibraryView::track_synced(Track now) { queue_.push_back(std::move(now)); }
+void LibraryView::finish(Library&& now, bool synced) { after_ = std::move(now); after_synced_ = synced; }
+void LibraryView::drop_notice(const std::string& text) {
+    if (lib.notice == text) lib.notice.clear();
+    if (after_ && after_->notice == text) after_->notice.clear();
+}
+void LibraryView::tick(bool visible) {
+    if (!queue_.empty()) {
+        // rekordbox gets all its cues in one step. They still leave one after the other, but nobody waits for that.
+        size_t n = visible ? size_t(std::ceil(float(queue_.size()) * ImMin(1.0f, anim::dt() / time::catch_up))) : queue_.size();
+        for (; n; n--) { apply(std::move(queue_.front()), visible); queue_.pop_front(); }
+        recount();
+        anim::keep_moving();
+    } else if (after_) {
+        replace(std::move(*after_));
+        after_.reset();
+        phase = after_synced_ ? Phase::done : Phase::ready;
+        anim::keep_moving();
+    }
+}
 void LibraryView::set_filter(int f) { filter_ = f; refilter(true); }
 void LibraryView::select(int track, bool animate) {
     if (!animate) anim::jump(ImHashStr("inspector"), track >= 0 ? 1.0f : 0.0f);
+    if (track >= 0 && selected_ < 0) reveal_until_ = anim::now() + time::segment * 2; // the panel must not cover the row
     selected_ = track;
 }
-void LibraryView::track_synced(size_t i) {
-    Track& t = lib.tracks[i];
+bool LibraryView::escape() {
+    if (selected_ < 0) return false;
+    select(-1, false);
+    return true;
+}
+void LibraryView::apply(Track&& now, bool animate) {
+    auto it = index_.find(now.file);
+    if (it == index_.end()) return;
+    Track& t = lib.tracks[size_t(it->second)];
     Flight f;
     f.start = anim::now();
-    f.to_serato = t.to_serato;
-    for (int p = 0; p < 8; p++) {
-        if (t.serato[p] == t.rekordbox[p]) continue;
-        const bool up = t.to_serato >> p & 1;
-        auto& to = up ? t.serato[p] : t.rekordbox[p];
-        f.before[p] = to;
-        to = up ? t.rekordbox[p] : t.serato[p];
-        f.mask |= uint8_t(1 << p);
+    f.seen = frame_;
+    for (size_t p = 0; p < 8; p++) {
+        const uint8_t bit = uint8_t(1 << p);
+        if (t.to_serato & ~now.to_serato & bit) { f.up |= bit; f.before[p] = t.serato[p]; }
+        else if (t.to_rekordbox & ~now.to_rekordbox & bit) { f.down |= bit; f.before[p] = t.rekordbox[p]; }
         f.pad[p].target = 1;
     }
-    f.seen = frame_;
-    flights_[int(i)] = f;
-    t.state = State::synced;
-    recount();
+    t = std::move(now);
+    if (animate && (f.up | f.down)) flights_[it->second] = f;
 }
 
 void LibraryView::draw(ImRect a) {
+    // Cues that were in the air when the screen was left have landed since.
+    if (ImGui::GetFrameCount() > drawn_ + 1) flights_.clear();
+    drawn_ = ImGui::GetFrameCount();
     frame_++;
     std::erase_if(flights_, [&](auto& f) { return f.second.seen < frame_ - 2; });
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -99,7 +146,7 @@ void LibraryView::draw(ImRect a) {
     ImRect r = a;
     r.Max.y = r.Min.y + px(size::header);
     header(r);
-    const bool show_notice = rekordbox_open && (phase == Phase::ready || phase == Phase::done || phase == Phase::syncing);
+    const bool show_notice = !lib.notice.empty() && (phase == Phase::ready || phase == Phase::done);
     const float open = anim::spring(ImHashStr("notice"), show_notice ? 1.0f : 0.0f, time::segment);
     r = {a.Min.x, r.Max.y, a.Max.x, r.Max.y + ImFloor(px(size::notice + size::pad) * open)};
     if (open > 0.01f) notice(r, open);
@@ -111,11 +158,12 @@ void LibraryView::draw(ImRect a) {
     const float up = anim::spring(ImHashStr("inspector"), inspect ? 1.0f : 0.0f, time::segment);
     ImRect in(a.Min.x, a.Max.y - ImFloor(px(size::inspector) * up), a.Max.x, a.Max.y);
     in.Max.y = in.Min.y + px(size::inspector);
+    panel_ = a.Max.y - in.Min.y;
     ImRect body(a.Min.x, r.Max.y, a.Max.x, ImMin(in.Min.y, a.Max.y));
     if (phase == Phase::unavailable)
-        message(body, icon::unlinked, "This folder is not available", "The drive may be unplugged. Connect it, then try again. Nothing was changed.", "Try again", on_retry);
+        message(body, icon::unlinked, "This folder is not available", lib.notice.empty() ? "The drive may be unplugged. Connect it, then try again. Nothing was changed." : lib.notice, "Try again", on_retry);
     else if (phase != Phase::loading && lib.tracks.empty())
-        message(body, icon::folder, "No music in this folder", "Add MP3, M4A, FLAC, AIFF or WAV files to it, then sync again.", nullptr, {});
+        message(body, icon::folder, "No music in this folder", "Add MP3, M4A, FLAC, AIFF or WAV files to it, then check again.", "Check again", on_retry);
     else if (phase != Phase::loading && shown_.empty()) {
         const bool searching = query_[0] != 0;
         const char* none = filter_ == 1 ? "Every track is in sync" : filter_ == 2 ? "No conflicts" : "Nothing was skipped";
@@ -138,30 +186,24 @@ void LibraryView::header(ImRect r) {
     const float x = back.Max.x + px(size::gap), end = r.Max.x - page;
     ImRect sync(end - px(size::sync_w), cy - c / 2, end, cy + c / 2);
     const float room = sync.Min.x - page - x;
-    text(d, fonts.display, type::title, x, cy - px(13), color::text, lib.name, room);
+    text(d, fonts.display, type::title, x, cy - px(size::title_up), color::text, lib.name, room);
+    const bool busy = phase == Phase::syncing || phase == Phase::loading;
     std::string s;
-    const char* unit = phase == Phase::syncing || phase == Phase::loading ? " tracks" : "";
-    if (phase == Phase::loading) s = "Reading " + number(done) + " of " + number(total) + unit;
-    else if (phase == Phase::syncing) s = "Syncing " + number(done) + " of " + number(total) + unit;
+    if (busy) s = stage.empty() ? "Starting" : total ? stage + "   " + number(done) + " of " + number(total) : stage;
     else if (phase == Phase::unavailable) s = lib.folder;
-    else s = lib.folder + "   \xC2\xB7   " + plural(count_[0], "track", "tracks") + "   \xC2\xB7   " + (phase == Phase::done ? "Synced just now" : lib.synced);
-    float e = digits_width(fonts.regular, type::body, s) <= room ? digits(d, fonts.regular, type::body, x, cy + px(15), color::muted, s) : text(d, fonts.regular, type::body, x, cy + px(15), color::muted, s, room);
+    else s = joined(joined(lib.folder, plural(count_.tracks, "track", "tracks")), phase == Phase::done ? "Synced just now" : lib.synced.empty() ? "Not synced yet" : "Synced " + moment(lib.synced));
+    const float y = cy + px(size::title_down);
+    const float e = numbers(d, fonts.regular, type::body, x, y, color::muted, s, room);
     const float ok = anim::to(ImHashStr("synced"), phase == Phase::done ? 1.0f : 0.0f, time::change);
-    if (ok > 0 && e + px(28) < sync.Min.x) icon_at(d, icon::check, e + px(16), cy + px(15), fade(color::text, ok), size::icon_small);
+    if (ok > 0 && e + px(size::page + size::half) < sync.Min.x) icon_at(d, icon::check, e + px(size::pad), y, fade(color::text, ok), size::icon_small);
 
     // A quiet line under the header fills up with the work that is really done.
-    const float busy = anim::to(ImHashStr("busy"), phase == Phase::syncing || phase == Phase::loading ? 1.0f : 0.0f, time::change);
-    const float part = anim::spring(ImHashStr("part"), total ? float(done) / float(total) : 0.0f, time::segment);
-    if (busy > 0) {
-        const float y = r.Max.y - px(size::progress_up), h = line_px(size::rail_h);
-        d->AddRectFilled({r.Min.x + page, y}, {end, y + h}, fade(color::rail_off, busy), h / 2);
-        if (part > 0.001f) d->AddRectFilled({r.Min.x + page, y}, {ImFloor(ImLerp(r.Min.x + page, end, ImSaturate(part))), y + h}, fade(color::text, busy), h / 2);
-    }
+    progress_line(ImGui::GetID("busy"), r.Min.x + page, end, r.Max.y - px(size::progress_up), busy, part);
     if (phase == Phase::syncing) { if (button("sync", sync, "Stop", nullptr, Look::quiet) && on_stop) on_stop(); }
     else {
-        const bool can = phase == Phase::ready || phase == Phase::done;
-        std::string label = cues_ && can ? "Sync " + plural(cues_, "cue", "cues") : "Sync";
-        if (button("sync", sync, label.c_str(), icon::sync, cues_ && can ? Look::primary : Look::quiet, can && !lib.tracks.empty()) && on_sync) on_sync();
+        const bool can = phase == Phase::ready || phase == Phase::done, some = can && count_.cues;
+        std::string label = some ? "Sync " + plural(count_.cues, "cue", "cues") : "Sync";
+        if (button("sync", sync, label.c_str(), icon::sync, some ? Look::primary : Look::quiet, can && !lib.tracks.empty()) && on_sync) on_sync();
     }
 }
 
@@ -171,28 +213,34 @@ void LibraryView::notice(ImRect r, float open) {
     ImRect box(r.Min.x + page, r.Max.y - px(size::notice + size::gap), r.Max.x - page, r.Max.y - px(size::gap));
     d->PushClipRect(r.Min, r.Max, true);
     d->AddRectFilled(box.Min, box.Max, fade(color::surface, open), px(radius::control));
-    icon_at(d, icon::clock, box.Min.x + px(22), box.GetCenter().y, fade(color::accent, open));
-    text(d, fonts.regular, type::body, box.Min.x + px(42), box.GetCenter().y, fade(color::soft, open), "rekordbox is open. DJSync saves its cues and adds them after you close it. Serato cues sync now.", box.GetWidth() - px(58));
+    icon_at(d, lib.notice_warns ? icon::warning : icon::clock, box.Min.x + px(size::page), box.GetCenter().y, fade(color::accent, open));
+    text(d, fonts.regular, type::body, box.Min.x + px(size::col_pad), box.GetCenter().y, fade(color::soft, open), lib.notice, box.GetWidth() - px(size::col_pad + size::pad));
     d->PopClipRect();
 }
 
 void LibraryView::toolbar(ImRect r) {
     const float page = px(size::page), c = px(size::control), y = ImFloor(r.GetCenter().y - c / 2);
-    const Segment s[] = {{"All", count_[0], false}, {"To sync", count_[1], false}, {"Conflicts", count_[2], true}, {"Skipped", count_[3], false}};
+    const Segment s[] = {{"All", count_.tracks, false}, {"To sync", count_.to_sync, false}, {"Conflicts", count_.conflicts, true}, {"Skipped", count_.skipped, false}};
     if (int k = segments("filter", {r.Min.x + page, y}, s, 4, filter_); k >= 0 && k != filter_) set_filter(k);
-    const float w = ImMin(px(size::search_w), r.GetWidth() * 0.3f);
+    const float w = ImFloor(ImMin(px(size::search_w), r.GetWidth() * size::search_share));
+    const float ex = r.Min.x + page + segments_width(s, 4) + px(size::gap), ew = button_width("Export for rekordbox", icon::export_file);
+    if (filter_ == 3 && count_.missing && on_export && ex + ew < r.Max.x - page - w - px(size::gap) && button("export", {ex, y, ex + ew, y + c}, "Export for rekordbox", icon::export_file, Look::plain)) on_export();
     if (search_box("search", {r.Max.x - page - w, y, r.Max.x - page, y + c}, query_, sizeof query_, "Search title or artist")) refilter(false);
 }
 
-void LibraryView::message(ImRect r, const char* glyph, const char* title, const char* body, const char* action, const std::function<void()>& run) {
+void message(ImRect r, const char* glyph, const char* title, const std::string& body, const char* action, const std::function<void()>& run) {
     ImDrawList* d = ImGui::GetWindowDrawList();
-    const float a = anim::enter(ImHashStr(title), time::enter), cx = r.GetCenter().x, cy = ImFloor(r.GetCenter().y - px(action ? 44.0f : 20.0f));
-    icon_at(d, glyph, cx, cy - px(22), fade(color::muted, a), size::icon + 8);
-    text(d, fonts.semibold, type::strong, cx - width(fonts.semibold, type::strong, title) / 2, cy + px(14), fade(color::text, a), title);
-    text(d, fonts.regular, type::body, cx - width(fonts.regular, type::body, body) / 2, cy + px(38), fade(color::muted, a), body);
+    const float a = anim::enter(ImGui::GetID(title), time::enter), cx = ImFloor(r.GetCenter().x), wrap = ImMin(px(size::toast_max), r.GetWidth() - px(size::page) * 2);
+    const float bh = paragraph_height(fonts.regular, type::body, body, wrap), gap = px(size::pad), line = px(size::line), ih = px(size::icon_big);
+    float y = ImFloor(r.GetCenter().y - (ih + gap + line + px(size::half) + bh + (action ? gap + px(size::control) : 0)) / 2);
+    icon_at(d, glyph, cx, y + ih / 2, fade(color::muted, a), size::icon_big);
+    y += ih + gap;
+    text(d, fonts.semibold, type::strong, cx - width(fonts.semibold, type::strong, title) / 2, y + line / 2, fade(color::text, a), title);
+    y += line + px(size::half);
+    y = paragraph(d, fonts.regular, type::body, cx - wrap / 2, y, fade(color::muted, a), body, wrap, true);
     if (action) {
-        const float w = ImCeil(width(fonts.medium, type::body, action)) + px(size::control_pad) * 2;
-        if (button("action", {ImFloor(cx - w / 2), cy + px(64), ImFloor(cx - w / 2) + w, cy + px(64 + size::control)}, action, nullptr, Look::quiet) && run) run();
+        const float w = button_width(action), x = ImFloor(cx - w / 2);
+        if (button("action", {x, y + gap, x + w, y + gap + px(size::control)}, action, nullptr, Look::quiet) && run) run();
     }
 }
 
@@ -211,28 +259,31 @@ void LibraryView::rails(ImDrawList* d, int index, float x, float w, float cy, fl
     auto it = flights_.find(index);
     Flight* f = it == flights_.end() ? nullptr : &it->second;
     bool flying = false;
+    const float still = t.state == State::blocked ? color::off : 1.0f;
     for (int p = 0; p < 8; p++) {
         const auto &a = t.serato[size_t(p)], &b = t.rekordbox[size_t(p)];
-        if (f && f->mask >> p & 1) {
-            const bool up = f->to_serato >> p & 1;
+        if (f && (f->up | f->down) >> p & 1) {
+            const bool up = f->up >> p & 1;
             if (anim::now() - f->start > p * time::stagger) f->pad[p].step(anim::dt(), time::travel, reduced_motion ? 0 : time::travel_bounce);
             const float k = f->pad[p].x, from = ys[up ? 1 : 0], to = ys[up ? 0 : 1];
             flying |= f->pad[p].moving();
+            const auto &src = up ? b : a, &now = up ? a : b;
             if (auto& old = f->before[size_t(p)]) mark(*old, at(*old), to, 1 - ImSaturate(k));
-            if (a) {
-                mark(*a, at(*a), from, 1);
-                if (!f->before[size_t(p)]) mark(*a, at(*a), to, size::ghost * (1 - ImSaturate(k))); // its place stays marked until it lands
-                if (reduced_motion) mark(*a, at(*a), to, k);
-                else mark(*a, at(*a), ImLerp(from, to, k), 1);
-            }
+            if (src) mark(*src, at(*src), from, 1);
+            if (!now) continue;
+            if (!f->before[size_t(p)]) mark(*now, at(*now), to, size::ghost * (1 - ImSaturate(k))); // its place stays marked until it lands
+            Cue c = *now;
+            if (src) c.color = mix(src->color, now->color, k); // each program has its own shades
+            if (reduced_motion) mark(c, at(c), to, k);
+            else mark(c, at(c), ImLerp(from, to, k), 1);
             continue;
         }
-        if (a) mark(*a, at(*a), ys[0], t.state == State::blocked ? 0.4f : 1.0f);
-        if (b) mark(*b, at(*b), ys[1], t.state == State::blocked ? 0.4f : 1.0f);
+        if (a) mark(*a, at(*a), ys[0], still);
+        if (b) mark(*b, at(*b), ys[1], still);
         // Where a cue will land. Only while the direction is known.
-        if ((t.state == State::pending || t.state == State::waiting) && a != b) {
-            const bool up = t.to_serato >> p & 1;
-            if (auto& src = up ? b : a) mark(*src, at(*src), ys[up ? 0 : 1], size::ghost);
+        if (t.state == State::pending || t.state == State::waiting) {
+            if (t.to_serato >> p & 1) { if (b) mark(*b, at(*b), ys[0], size::ghost); }
+            else if (t.to_rekordbox >> p & 1) { if (a) mark(*a, at(*a), ys[1], size::ghost); }
         }
     }
     if (f) { f->seen = frame_; if (flying) anim::keep_moving(); else flights_.erase(it); }
@@ -241,72 +292,67 @@ void LibraryView::rails(ImDrawList* d, int index, float x, float w, float cy, fl
 void LibraryView::row(ImDrawList* d, int index, float y, float hover, bool selected, float alpha) {
     const Track& t = lib.tracks[size_t(index)];
     const float h = px(size::row), cy = ImFloor(y + h / 2);
-    if (selected) d->AddRectFilled({col_.title - px(12), y + 1}, {col_.status + col_.status_w + px(12), y + h - 1}, fade(color::row_selected, alpha), px(radius::control));
-    else if (hover > 0) d->AddRectFilled({col_.title - px(12), y + 1}, {col_.status + col_.status_w + px(12), y + h - 1}, fade(color::row_hover, hover * alpha), px(radius::control));
+    if (selected) d->AddRectFilled({col_.title - px(size::step), y + 1}, {col_.status + col_.status_w + px(size::step), y + h - 1}, fade(color::row_selected, alpha), px(radius::control));
+    else if (hover > 0) d->AddRectFilled({col_.title - px(size::step), y + 1}, {col_.status + col_.status_w + px(size::step), y + h - 1}, fade(color::row_hover, hover * alpha), px(radius::control));
     const bool off = t.state == State::blocked || t.state == State::missing;
-    text(d, fonts.medium, type::body, col_.title, cy - px(9), fade(off ? color::soft : color::text, alpha), t.title, col_.title_w);
-    text(d, fonts.regular, type::body, col_.title, cy + px(9), fade(color::muted, alpha), t.artist, col_.title_w);
-    digits(d, fonts.regular, type::body, col_.length, cy, fade(color::muted, alpha), clock(t.length, false), 1);
+    text(d, fonts.medium, type::body, col_.title, t.artist.empty() ? cy : cy - px(size::pair), fade(off ? color::soft : color::text, alpha), t.title, col_.title_w);
+    text(d, fonts.regular, type::body, col_.title, cy + px(size::pair), fade(color::muted, alpha), t.artist, col_.title_w);
+    digits(d, fonts.regular, type::body, col_.length, cy, fade(color::muted, alpha), t.guessed ? "\xE2\x80\x93" : clock(t.length, false), 1);
     rails(d, index, col_.rail, col_.rail_w, cy, alpha, selected);
 
-    int serato = 0;
-    const int n = differing(t, &serato);
     const char* glyph = icon::check;
     std::string s = "Synced";
     ImU32 ink = color::muted, mark = color::dim;
     switch (t.state) {
     case State::synced: break;
     case State::pending:
-        glyph = serato == n ? icon::up : serato ? icon::sync : icon::down;
-        s = serato == n ? std::to_string(n) + " to Serato" : serato ? std::to_string(n) + " to sync" : std::to_string(n) + " to rekordbox";
+        glyph = t.to_serato && t.to_rekordbox ? icon::sync : t.to_serato ? icon::up : icon::down;
+        s = t.to_serato && t.to_rekordbox ? std::to_string(bits(t.to_serato) + bits(t.to_rekordbox)) + " to sync" : changes(t);
         ink = mark = color::soft; break;
     case State::waiting: glyph = icon::clock; s = "Waiting for rekordbox"; ink = mark = color::soft; break;
     case State::conflict: glyph = icon::warning; s = "Changed in both"; ink = color::text; mark = color::accent; break;
     case State::missing: glyph = icon::unlinked; s = "Not in rekordbox"; break;
-    case State::blocked: glyph = icon::blocked; s = "Not supported yet"; break;
+    case State::blocked: glyph = icon::blocked; s = "Skipped"; break;
     }
     const float in = anim::enter(ImHashData(&index, sizeof index, 77 + int(t.state)), time::enter) * alpha;
     icon_at(d, glyph, col_.status + px(size::icon) / 2, cy, fade(mark, in));
-    text(d, fonts.regular, type::body, col_.status + px(size::status_icon), cy, fade(ink, in), s, col_.status_w - px(size::status_icon));
+    numbers(d, fonts.regular, type::body, col_.status + px(size::status_icon), cy, fade(ink, in), s, col_.status_w - px(size::status_icon));
 }
 
 void LibraryView::list(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
     const float head = px(size::list_head), h = px(size::row);
-    const float cy = ImFloor(r.Min.y + head / 2), gap = px(size::rail_gap) / 2 - px(1);
+    const float cy = ImFloor(r.Min.y + head / 2), gap = px(size::rail_gap) / 2 - line_px(size::hairline);
     text(d, fonts.medium, type::eyebrow, col_.title, cy, color::muted, "Track");
     text(d, fonts.medium, type::eyebrow, col_.length - width(fonts.medium, type::eyebrow, "Length"), cy, color::muted, "Length");
     text(d, fonts.medium, type::eyebrow, col_.rail, cy - gap, color::muted, "Serato");
     text(d, fonts.medium, type::eyebrow, col_.rail, cy + gap, color::muted, "rekordbox");
     text(d, fonts.medium, type::eyebrow, col_.status, cy, color::muted, "Status");
-    d->AddRectFilled({col_.title, r.Min.y + head - line_px(1)}, {col_.status + col_.status_w, r.Min.y + head}, color::line);
+    d->AddRectFilled({col_.title, r.Min.y + head - line_px(size::hairline)}, {col_.status + col_.status_w, r.Min.y + head}, color::line);
     ImRect v(r.Min.x, r.Min.y + head, r.Max.x, r.Max.y);
     if (v.GetHeight() <= 0) return;
     d->PushClipRect(v.Min, v.Max, true);
-    const float inset = px(4);
+    const float inset = px(size::half);
 
     if (phase == Phase::loading) {
         // Quiet placeholders in the exact places the tracks will take.
         for (int i = 0; v.Min.y + inset + i * h < v.Max.y; i++) {
             const float y = ImFloor(v.Min.y + inset + i * h + h / 2), a = ImMax(0.0f, 1 - i * h / v.GetHeight());
             auto bar = [&](float x, float by, float bw, float bh) { d->AddRectFilled({x, ImFloor(by - bh / 2)}, {x + bw, ImFloor(by - bh / 2) + bh}, fade(color::rail_off, a), bh / 2); };
-            bar(col_.title, y - px(9), col_.title_w * (0.45f + 0.09f * (i * 7 % 5)), px(8));
-            bar(col_.title, y + px(9), col_.title_w * (0.25f + 0.07f * (i * 3 % 4)), px(8));
-            bar(col_.length - px(30), y, px(30), px(8));
+            bar(col_.title, y - px(size::pair), col_.title_w * (0.45f + 0.09f * (i * 7 % 5)), px(size::bone));
+            bar(col_.title, y + px(size::pair), col_.title_w * (0.25f + 0.07f * (i * 3 % 4)), px(size::bone));
+            bar(col_.length - px(size::bone_short), y, px(size::bone_short), px(size::bone));
             bar(col_.rail, y - px(size::rail_gap) / 2, col_.rail_w, line_px(size::rail_h));
             bar(col_.rail, y + px(size::rail_gap) / 2, col_.rail_w, line_px(size::rail_h));
-            bar(col_.status, y, px(84), px(8));
+            bar(col_.status, y, px(size::bone_long), px(size::bone));
         }
         d->PopClipRect();
         return;
     }
 
     const int n = int(shown_.size());
-    const float content = n * h + inset * 2, most = ImMax(0.0f, content - v.GetHeight());
-    ImRect track(r.Max.x - px(size::scrollbar + size::scrollbar_edge), v.Min.y + inset, r.Max.x - px(size::scrollbar_edge), v.Max.y - inset);
-    ImRect hit_area(v.Min.x, v.Min.y, track.Min.x - px(2), v.Max.y);
-    Hit area = hit("tracks", hit_area);
+    Hit area = hit("tracks", {v.Min.x, v.Min.y, v.Max.x - px(size::scrollbar + size::scrollbar_edge * 2), v.Max.y});
 
     // Keyboard: no animation, the eye has to find the row at once.
     int at = int(std::find(shown_.begin(), shown_.end(), selected_) - shown_.begin());
@@ -321,35 +367,12 @@ void LibraryView::list(ImRect r) {
             go = ImClamp(go, 0, n - 1);
             select(shown_[size_t(go)], false);
             at = go;
-            const float bottom = v.GetHeight() - (selected_ >= 0 ? 0.0f : px(size::inspector)), y = inset + go * h;
-            scroll_.target = ImClamp(scroll_.target, y + h + inset - bottom, y - inset);
-            scroll_jump_ = true;
+            scroll_.show(go * h, (go + 1) * h + inset * 2);
         }
     }
-    const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(v.Min, v.Max);
-    if (over && io.MouseWheel != 0) scroll_.target -= io.MouseWheel * h * 2;
-
-    Hit bar{};
-    float thumb = 0, thumb_y = 0;
-    if (most > 0) {
-        thumb = ImMax(px(size::scrollbar_min), track.GetHeight() * v.GetHeight() / content);
-        thumb_y = track.Min.y + (track.GetHeight() - thumb) * ImSaturate(scroll_.x / most);
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        bar = hit("bar", {track.Min.x - px(2), track.Min.y, r.Max.x, track.Max.y});
-        ImGui::PopItemFlag();
-        if (bar.held) {
-            if (grab_ < 0) grab_ = io.MousePos.y >= thumb_y && io.MousePos.y <= thumb_y + thumb ? io.MousePos.y - thumb_y : thumb / 2;
-            scroll_.target = (io.MousePos.y - grab_ - track.Min.y) / ImMax(1.0f, track.GetHeight() - thumb) * most;
-            scroll_jump_ = true;
-        } else grab_ = -1;
-    }
-    scroll_.target = ImFloor(ImClamp(scroll_.target, 0.0f, most));
-    if (scroll_jump_ || reduced_motion) scroll_ = {scroll_.target, 0, scroll_.target};
-    else if (std::fabs(scroll_.x - scroll_.target) > 0.5f) { scroll_.step(anim::dt(), time::scroll, 0); anim::keep_moving(); }
-    else scroll_ = {scroll_.target, 0, scroll_.target};
-    scroll_jump_ = false;
-
-    const float top = v.Min.y + inset - ImFloor(scroll_.x + 0.5f);
+    if (io.MouseWheel != 0) reveal_until_ = 0;
+    if (at >= 0 && anim::now() < reveal_until_) { scroll_.show(at * h, (at + 1) * h + inset * 2); anim::keep_moving(); }
+    const float top = v.Min.y + inset - scroll_.run("bar", v, n * h + inset * 2, h * 2);
     const int first = ImMax(0, int((v.Min.y - top) / h)), last = ImMin(n, int((v.Max.y - top) / h) + 1);
     const int under = area.hovered ? int(std::floor((io.MousePos.y - top) / h)) : -1;
     const bool glide = anim::now() < glide_until_ && !reduced_motion;
@@ -371,6 +394,11 @@ void LibraryView::list(ImRect r) {
         const float hv = anim::to(key ^ 0x1u, i == under ? 1.0f : 0.0f, time::hover);
         row(d, id, top + ImFloor(y + 0.5f), hv, id == selected_, a);
         if (i != under) continue;
+        if (lib.tracks[size_t(id)].state == State::blocked && io.MousePos.x >= col_.status) {
+            tip = sentence(lib.tracks[size_t(id)].note);
+            tip_at = {ImFloor(col_.status + col_.status_w / 2), top + i * h + h / 2 - px(size::gap)};
+            continue;
+        }
         // Name the cue under the mouse.
         const Track& t = lib.tracks[size_t(id)];
         float best = px(size::cue_reach);
@@ -387,13 +415,8 @@ void LibraryView::list(ImRect r) {
     }
     if (area.clicked && under >= 0 && under < n) select(shown_[size_t(under)] == selected_ ? -1 : shown_[size_t(under)], true);
     d->PopClipRect();
-    // Rows fade out under the header instead of being cut off by it.
-    if (scroll_.x > 0) d->AddRectFilledMultiColor(v.Min, {v.Max.x, v.Min.y + px(16)}, color::canvas, color::canvas, fade(color::canvas, 0), fade(color::canvas, 0));
-    if (most > 0) {
-        const float o = anim::to(area.id ^ 0x9u, over || bar.held ? 1.0f : 0.0f, time::change);
-        d->AddRectFilled({track.Min.x, ImFloor(thumb_y)}, {track.Max.x, ImFloor(thumb_y + thumb)}, mix(color::line, mix(color::line_hover, color::dim, ImMax(bar.hover, bar.press)), o), px(size::scrollbar) / 2);
-    }
-    if (area.focused && at < 0) focus_ring(d, {area.id, false, false, false, true, 0, 0, {col_.title - px(10), v.Min.y + px(4), col_.status + col_.status_w + px(10), v.Max.y - px(4)}}, radius::control);
+    scroll_.draw();
+    if (area.focused && at < 0) focus_ring(d, {area.id, false, false, false, true, 0, 0, {col_.title - px(size::gap), v.Min.y + px(size::half), col_.status + col_.status_w + px(size::gap), v.Max.y - px(size::half)}}, radius::control);
     if (!tip.empty()) tooltip(tip_at, tip);
 }
 
@@ -401,27 +424,48 @@ void LibraryView::inspector(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     const Track& t = lib.tracks[size_t(selected_)];
     d->AddRectFilled(r.Min, r.Max, color::bar);
-    d->AddRectFilled(r.Min, {r.Max.x, r.Min.y + line_px(1)}, color::line);
+    d->AddRectFilled(r.Min, {r.Max.x, r.Min.y + line_px(size::hairline)}, color::line);
     const float pad = px(size::page);
-    text(d, fonts.semibold, type::strong, col_.title, r.Min.y + px(34), color::text, t.title, col_.title_w);
-    text(d, fonts.regular, type::body, col_.title, r.Min.y + px(56), color::muted, t.artist, col_.title_w);
-    int serato = 0;
-    const int n = differing(t, &serato);
-    std::string line, more;
+    text(d, fonts.semibold, type::strong, col_.title, r.Min.y + px(size::pads_top), color::text, t.title, col_.title_w);
+    text(d, fonts.regular, type::body, col_.title, r.Min.y + px(size::pads_name - size::gap), color::muted, t.artist, col_.title_w);
+    std::string line;
     switch (t.state) {
     case State::synced: line = "Both programs have the same cues."; break;
-    case State::pending: line = plural(n, "cue is", "cues are") + " ready to sync."; break;
+    case State::pending: line = "Ready to sync: " + changes(t) + "."; break;
     case State::waiting: line = "Close rekordbox to finish this track."; break;
-    case State::conflict: line = "This cue changed in both programs."; more = "Serato wins unless you pick rekordbox."; break;
-    case State::missing: line = "Import this track into rekordbox,"; more = "then sync again."; break;
-    case State::blocked: line = t.note; break;
+    case State::conflict: line = pads(t.conflict) + " changed in both. Use the cue from:"; break;
+    case State::missing: line = "Import this track into rekordbox, then check again."; break;
+    case State::blocked: line = sentence(t.note); break;
     }
-    text(d, fonts.regular, type::body, col_.title, r.Min.y + px(more.empty() ? 128.0f : 108.0f), color::soft, line, col_.title_w);
-    text(d, fonts.regular, type::body, col_.title, r.Min.y + px(128), color::soft, more, col_.title_w);
+    const bool still = phase == Phase::ready || phase == Phase::done;
+    const float foot = r.Max.y - px(size::pad), ch = px(size::control);
+    const bool act = t.state == State::conflict || t.state == State::blocked;
+    const float tw = col_.rail - col_.title - px(size::page); // up to the pad table
+    const float lines = paragraph_height(fonts.regular, type::body, line, tw);
+    if (!act) paragraph(d, fonts.regular, type::body, col_.title, ImFloor(foot - lines), color::soft, line, tw);
+    else {
+        // There is room for two lines above the buttons. A longer reason is shown in full when pointed at.
+        if (lines > px(size::line) && lines <= px(size::line) * 2 + 1) paragraph(d, fonts.regular, type::body, col_.title, ImFloor(foot - ch - px(size::gap) - lines), color::soft, line, tw);
+        else {
+            const float ty = foot - ch - px(size::line) / 2 - px(size::gap);
+            text(d, fonts.regular, type::body, col_.title, ty, color::soft, line, tw);
+            if (ImRect(col_.title, ty - px(size::line) / 2, col_.title + tw, ty + px(size::line) / 2).Contains(ImGui::GetIO().MousePos) && width(fonts.regular, type::body, line) > tw) tooltip({col_.title + tw / 2, ty - px(size::gap)}, line);
+        }
+        if (t.state == State::conflict) {
+            const Segment s[] = {{"Serato", -1, false}, {"rekordbox", -1, false}};
+            const int k = segments("winner", {col_.title, foot - ch}, s, 2, int(primary), still);
+            if (k >= 0 && on_choose) on_choose(t, Program(k));
+        } else {
+            const float w = button_width("Try again");
+            if (button("again", {col_.title, foot - ch, col_.title + w, foot}, "Try again", nullptr, Look::quiet, still) && on_retry_track) on_retry_track(t);
+            const float x = col_.title + w + px(size::gap), fw = button_width("Start fresh");
+            if (t.can_start_fresh && button("fresh", {x, foot - ch, x + fw, foot}, "Start fresh", nullptr, Look::quiet, still) && on_start_fresh) on_start_fresh(t);
+        }
+    }
 
     // Pads as columns, programs as rows, so a difference is always one cell above the other.
     const float x0 = col_.rail, lw = px(size::pad_label_w), end = r.Max.x - pad;
-    const float cw = ImFloor((end - x0 - lw) / 8), y0 = r.Min.y + px(34), y1 = r.Min.y + px(64), y2 = r.Min.y + px(100), y3 = r.Min.y + px(128);
+    const float cw = ImFloor((end - x0 - lw) / 8), y0 = r.Min.y + px(size::pads_top), y1 = r.Min.y + px(size::pads_name), y2 = r.Min.y + px(size::pads_serato), y3 = r.Min.y + px(size::pads_rekordbox);
     text(d, fonts.regular, type::body, x0, y2, color::muted, "Serato");
     text(d, fonts.regular, type::body, x0, y3, color::muted, "rekordbox");
     for (int p = 0; p < 8; p++) {
@@ -434,15 +478,15 @@ void LibraryView::inspector(ImRect r) {
         text(d, fonts.semibold, type::eyebrow, m.x + (bs - width(fonts.semibold, type::eyebrow, letter)) / 2, y0, c ? ink_on(c->color) : color::dim, letter);
         if (!c) { text(d, fonts.regular, type::body, x, y2, color::line_hover, "\xE2\x80\x93"); text(d, fonts.regular, type::body, x, y3, color::line_hover, "\xE2\x80\x93"); continue; }
         text(d, fonts.medium, type::body, x, y1, c->name.empty() ? color::muted : color::text, c->name.empty() ? "No name" : c->name, room);
-        const bool same = a == b, up = t.to_serato >> p & 1, clash = t.state == State::conflict && !same;
+        const bool up = t.to_serato >> p & 1, down = t.to_rekordbox >> p & 1, clash = t.conflict >> p & 1, equal = same(a, b);
         auto cell = [&](const std::optional<Cue>& v, float y, bool target) {
-            ImU32 ink = clash ? color::accent : same ? color::soft : target ? color::muted : color::text;
-            const std::optional<Cue>& shown = v || clash ? v : target && t.state != State::missing && t.state != State::blocked ? (up ? b : a) : v;
+            const ImU32 ink = clash ? color::accent : equal && !target ? color::soft : target ? color::muted : color::text;
+            const std::optional<Cue>& shown = v || clash || !target ? v : up ? b : a; // what the pad is going to be
             if (shown) digits(d, clash ? fonts.medium : fonts.regular, type::body, x, y, ink, clock(shown->at, true));
             else text(d, fonts.regular, type::body, x, y, clash ? color::accent : color::dim, "\xE2\x80\x93");
         };
         cell(a, y2, up);
-        cell(b, y3, !up);
+        cell(b, y3, down);
     }
 }
 

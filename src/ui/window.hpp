@@ -1,5 +1,6 @@
 #pragma once
 #include "ui/draw.hpp"
+#include <filesystem>
 #include <functional>
 #include <vector>
 
@@ -14,11 +15,25 @@ struct Shell {
     ImRect maximize_button;       // reported to Windows 11, which shows its snap menu over it
     bool maximized = false, active = true;
     bool minimize = false, toggle_maximize = false, close = false; // set by the title bar
+    bool focused_now = false;     // the window was just brought to the front
+    std::vector<std::function<void()>> later; // run between two frames: dialogs of Windows have a loop of their own
 };
 extern Shell shell;
 
 void setup_imgui(); // context, style and fonts; shared with the screenshot tool
 bool create_device(ID3D11Device** device, ID3D11DeviceContext** context, bool software = false); // falls back to software when there is no usable GPU
-int run_window(const wchar_t* title, const std::function<void()>& frame);
+void wake_up();                    // from any thread: draw a frame
+
+// Where the window was. Zero width: not known yet.
+struct Place { int x = 0, y = 0, w = 0, h = 0; bool maximized = false; };
+struct FrameTimes { float interval[240], work[240]; int at = 0, missed = 0; float refresh = 1 / 60.0f; }; // seconds; `missed`: refreshes that really showed the old picture again, as Windows counts them
+extern FrameTimes frame_times;
+int run_window(const wchar_t* title, Place& place, const std::function<void()>& frame);
+
+// Only from `shell.later`. Empty if the user cancelled.
+std::filesystem::path pick_folder(const wchar_t* title);
+std::filesystem::path pick_file(const wchar_t* title, const wchar_t* kind, const wchar_t* pattern);
+std::filesystem::path pick_save(const wchar_t* title, const wchar_t* kind, const wchar_t* pattern, const wchar_t* name);
+void show_in_explorer(const std::filesystem::path& p); // a folder is opened, a file is selected
 
 } // namespace ui

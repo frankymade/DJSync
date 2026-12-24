@@ -1,0 +1,90 @@
+#pragma once
+#include "app/app.hpp"
+#include "core/engine.hpp"
+#include "ui/window.hpp"
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <set>
+#include <thread>
+
+namespace app {
+
+// Runs the engine on a thread of its own. Only that thread touches files and databases; the window only sees finished results.
+class Worker : public Backend {
+public:
+    Worker(App& app, std::filesystem::path data, std::filesystem::path rekordbox);
+    ~Worker() override;
+    ui::Place place;                  // of the window, kept with the settings
+
+    void pump() override;
+    void check(int64_t folder) override;
+    void sync(int64_t folder, bool allow_deletes, const std::string& only_file) override;
+    void stop(int64_t folder) override;
+    void preview(const std::string& folder) override;
+    void stop_preview() override;
+    void add_folder(const std::string& folder) override;
+    void remove_folder(int64_t folder) override;
+    void choose(const std::string& file, uint8_t pads, Program winner) override;
+    void switch_conflict(int64_t id) override;
+    void clear_conflicts() override;
+    void restore(const std::string& id) override;
+    void start_fresh(const std::string& file) override;
+    void export_missing(int64_t folder) override;
+    void pick_folder() override;
+    void pick_rekordbox() override;
+    void forget_rekordbox() override;
+    void open_folder(int64_t folder) override;
+    void open_backups() override;
+    void settings_changed() override;
+
+private:
+    enum class Kind { quick, check, sync, preview };
+    struct Job { Kind kind = Kind::quick; int64_t folder = 0; std::shared_ptr<std::atomic<bool>> cancel; std::function<void(const Job&)> run; };
+    struct Progress { Kind kind = Kind::quick; int64_t folder = 0; const char* stage = nullptr; size_t done = 0, total = 0; float part = 0; };
+
+    void add(Job j);                  // window thread
+    void loop();
+    void tell(std::function<void()> f); // worker: runs on the window thread
+    // The rest is for the worker thread.
+    void start();
+    void check_now(const Job& j, int64_t folder, bool synced = false);
+    void sync_now(const Job& j, int64_t folder, djsync::SyncOptions o, bool synced_all);
+    djsync::SyncOptions options(const Job& j);
+    std::optional<djsync::SyncedFolder> folder_now(int64_t id);
+    Library library(const djsync::SyncedFolder& f, const djsync::SyncReport& r, bool after_sync);
+    int64_t folder_of(const std::string& file) const;
+    void show_lists();
+    void show_programs();
+    struct Watch { std::thread thread; std::atomic<bool> on = false; };
+    void watch(Watch& w, const wchar_t* exe, std::function<void()> closed);
+    void wait_for_rekordbox();
+    std::string saved() const;        // the settings as text; window thread
+    void load();
+
+    App& app_;
+    const std::filesystem::path data_, given_; // `given_`: the rekordbox library named on the command line
+    std::string chosen_;              // the one the user picked in Settings; window thread
+    std::filesystem::path start_with_;
+    std::atomic<Program> primary_ = Program::serato;
+
+    std::mutex lock_;                 // guards the next five
+    std::condition_variable more_;
+    std::deque<Job> jobs_;
+    Job now_;
+    std::vector<std::function<void()>> out_;
+    Progress progress_;
+    bool progress_new_ = false, quit_ = false;
+
+    std::unique_ptr<djsync::Engine> engine_;
+    std::map<int64_t, std::vector<djsync::TrackView>> views_;
+    std::map<int64_t, std::vector<ConflictRow>> open_;
+    std::set<int64_t> queued_;        // folders whose cues wait for rekordbox to close
+    djsync::SyncReport previewed_;
+    void* leave_ = nullptr;           // a Win32 event
+    Watch rekordbox_, serato_;        // each sleeps until that program closes
+    std::thread thread_;
+    double checked_ = -100;           // when the folders were last looked at; window thread
+};
+
+} // namespace app

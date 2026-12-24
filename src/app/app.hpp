@@ -1,22 +1,125 @@
 #pragma once
 #include "app/library_view.hpp"
+#include <map>
+#include <memory>
 
+// The whole window: which screen is open, what it shows, and what the user asks for.
 namespace app {
 
-void fill_sample(Library& lib, int tracks); // made-up tracks, for building and checking the screens
+enum class Page { libraries, library, setup, conflicts, history, settings };
 
-// Plays the part of the engine for the sample library.
-class SampleSync {
-public:
-    explicit SampleSync(LibraryView& v);
-    void step(float dt);
-private:
-    LibraryView& view_;
-    std::vector<size_t> queue_;
-    float wait_ = 0;
+struct ConflictRow {
+    enum Kind { open, chosen, settled } kind = open; // open: nobody has decided; chosen: from the next sync on
+    int64_t id = 0, folder = 0;
+    std::string title, artist, file, when;
+    int slot = 0;
+    std::optional<Cue> serato, rekordbox;
+    Program winner = Program::serato;
+};
+struct HistoryRow {
+    std::string id, folder, when;     // `id`: its backup
+    int to_serato = 0, to_rekordbox = 0, conflicts = 0, problems = 0;
+    bool was_restore = false, can_restore = false;
+};
+struct Programs { bool serato = false; std::string rekordbox, chosen; }; // `rekordbox`: path of the library in use; `chosen`: by the user
+struct Preview {
+    enum Step { form, reading, ready, failed } step = form;
+    std::string folder, stage, problem;
+    int done = 0, total = 0, tracks = 0, to_serato = 0, to_rekordbox = 0;
+    float part = 0;
+    struct Item { std::string title, text; };
+    std::vector<Item> lists[4];       // changes, conflicts, not in rekordbox, not supported
+};
+enum class Motion { windows, full, reduced };
+struct Settings {
+    Program primary = Program::serato;
+    Motion motion = Motion::windows;
+    bool frame_times = false;
+};
+struct Dialog {
+    std::string title, body, confirm, cancel = "Cancel";
+    std::vector<std::string> items;
+    std::function<void()> yes;
 };
 
-void title_bar(ImRect r, int page, int conflicts);
-void frame(LibraryView& view); // the whole window
+// Does the work. Nothing here may take time: the answers arrive in the App later.
+class Backend {
+public:
+    virtual ~Backend() = default;
+    virtual void pump() = 0;          // on every frame: hand over what is finished
+    virtual void check(int64_t folder) = 0;
+    virtual void sync(int64_t folder, bool allow_deletes, const std::string& only_file) = 0;
+    virtual void stop(int64_t folder) = 0;
+    virtual void preview(const std::string& folder) = 0;
+    virtual void stop_preview() = 0;
+    virtual void add_folder(const std::string& folder) = 0;
+    virtual void remove_folder(int64_t folder) = 0;
+    virtual void choose(const std::string& file, uint8_t pads, Program winner) = 0;
+    virtual void switch_conflict(int64_t id) = 0;
+    virtual void clear_conflicts() = 0;
+    virtual void restore(const std::string& id) = 0;
+    virtual void start_fresh(const std::string& file) = 0;
+    virtual void export_missing(int64_t folder) = 0;
+    virtual void pick_folder() = 0;   // for the setup
+    virtual void pick_rekordbox() = 0;
+    virtual void forget_rekordbox() = 0; // use the one rekordbox itself uses
+    virtual void open_folder(int64_t folder) = 0;
+    virtual void open_backups() = 0;
+    virtual void settings_changed() = 0;
+};
+
+class App {
+public:
+    Backend* backend = nullptr;
+    std::vector<std::unique_ptr<LibraryView>> folders;
+    std::vector<ConflictRow> conflicts;
+    std::vector<HistoryRow> history;
+    Programs programs;
+    Preview setup;
+    Settings settings;
+    bool started = false;             // the first answer has arrived
+    bool restoring = false;
+    std::string fatal;                // DJSync cannot work at all
+    std::string note;                 // shown above the libraries until it is closed
+
+    void frame();
+    void go(Page p, bool animate = true);
+    void open(int64_t folder, bool animate = true);
+    void ask(Dialog d);
+    void toast(const std::string& text, const char* action = nullptr, std::function<void()> run = {});
+    LibraryView* find(int64_t folder);
+    LibraryView& add_view(int64_t folder);
+    Page page() const { return page_; }
+    bool dialog_open() const { return asking_; }
+
+private:
+    void libraries(ImRect r);
+    void setup_page(ImRect r);
+    void setup_form(ImRect r);
+    void setup_result(ImRect r);
+    void conflicts_page(ImRect r);
+    void history_page(ImRect r);
+    void settings_page(ImRect r);
+    void title_bar(ImRect r);
+    void dialog(ImRect r);
+    void toasts(ImRect r);
+    void overlay();
+    void hello(ImRect r);
+    void sync_all();
+    int waiting_cues() const;         // that a click on Sync would write
+
+    Page page_ = Page::libraries, last_ = Page::libraries;
+    int64_t open_ = 0, menu_for_ = 0;
+    double entered_ = -1;
+    float from_ = 0;                  // the side a screen comes from
+    Dialog dialog_;
+    bool asking_ = false, focus_dialog_ = false, focus_page_ = false;
+    std::string toast_;
+    const char* toast_action_ = nullptr;
+    std::function<void()> toast_run_;
+    double toast_until_ = 0;
+    int setup_list_ = 0;
+    ui::Scroller scroll_libraries_, scroll_setup_, scroll_conflicts_, scroll_history_, scroll_settings_;
+};
 
 } // namespace app

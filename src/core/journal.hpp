@@ -15,7 +15,7 @@ public:
     // Records the change, then lets the write go ahead.
     std::optional<FileChange> write_tags(const std::filesystem::path& file, const serato::MarkerTags& want);
     // Backs up, edits a copy, checks it, swaps it in. The database stays untouched if nothing changed.
-    std::vector<RbResult> write_rekordbox(const std::filesystem::path& db, const std::vector<RbTrackEdit>& tracks);
+    std::vector<RbResult> write_rekordbox(const std::filesystem::path& db, const std::vector<RbTrackEdit>& tracks, const Tick& tick = {});
 
     struct Restored { int files = 0, unchanged = 0, cues_only = 0; bool database = false; std::vector<std::string> problems; };
     // Puts everything back, recording the restore in a new snapshot so it can be undone too.

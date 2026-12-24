@@ -21,7 +21,7 @@ void apply_style() {
     for (auto& c : s.Colors) c = {0, 0, 0, 0}; // nothing stock may show
     s.Colors[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(color::text);
     s.Colors[ImGuiCol_InputTextCursor] = s.Colors[ImGuiCol_Text];
-    s.Colors[ImGuiCol_TextSelectedBg] = ImGui::ColorConvertU32ToFloat4(rgb(0xFFFFFF, 0.2f));
+    s.Colors[ImGuiCol_TextSelectedBg] = ImGui::ColorConvertU32ToFloat4(color::selection);
 }
 
 float width(ImFont* f, float size, std::string_view s) { return s.empty() ? 0 : f->CalcTextSizeA(px(size), FLT_MAX, 0, s.data(), s.data() + s.size()).x; }
@@ -58,6 +58,9 @@ float digits_width(ImFont* f, float size, std::string_view s) {
     for (size_t i = 0, n; i < s.size(); i += n) { n = char_len(s, i); w += s[i] >= '0' && s[i] <= '9' ? digit_w(f, size) : width(f, size, s.substr(i, n)); }
     return w;
 }
+float numbers(ImDrawList* d, ImFont* f, float size, float x, float cy, ImU32 c, std::string_view s, float max_w) {
+    return digits_width(f, size, s) <= max_w ? digits(d, f, size, x, cy, c, s) : text(d, f, size, x, cy, c, s, max_w);
+}
 float digits(ImDrawList* d, ImFont* f, float size, float x, float cy, ImU32 c, std::string_view s, float align) {
     x -= digits_width(f, size, s) * align;
     for (size_t i = 0, n; i < s.size(); i += n) {
@@ -70,14 +73,76 @@ float digits(ImDrawList* d, ImFont* f, float size, float x, float cy, ImU32 c, s
     return x;
 }
 void icon_at(ImDrawList* d, const char* i, float cx, float cy, ImU32 c, float size) {
-    float s = px(size);
-    ImVec2 w = fonts.icons->CalcTextSizeA(s, FLT_MAX, 0, i);
-    d->AddText(fonts.icons, s, {ImFloor(cx - w.x / 2 + 0.5f), ImFloor(cy - s / 2 + 0.5f)}, c, i);
+    const float s = px(size); // every icon is drawn in a square of this size, with its middle in the middle
+    d->AddText(fonts.icons, s, {ImFloor(cx - s / 2 + 0.5f), ImFloor(cy - s / 2 + 0.5f)}, c, i);
 }
+
+// Native window buttons are crisp because they are made of whole pixels. So are these.
+void caption_icon(ImDrawList* d, int which, ImVec2 m, ImU32 c) {
+    const float n = px(size::caption_icon), t = ImMax(1.0f, ImFloor(scale + 0.25f)), x = ImFloor(m.x - n / 2), y = ImFloor(m.y - n / 2);
+    auto frame = [&](float l, float u, float w) {
+        d->AddRectFilled({l, u}, {l + w, u + t}, c); d->AddRectFilled({l, u + w - t}, {l + w, u + w}, c);
+        d->AddRectFilled({l, u + t}, {l + t, u + w - t}, c); d->AddRectFilled({l + w - t, u + t}, {l + w, u + w - t}, c);
+    };
+    if (which == 0) d->AddRectFilled({x, ImFloor(m.y - t / 2)}, {x + n, ImFloor(m.y - t / 2) + t}, c);
+    else if (which == 1) frame(x, y, n);
+    else if (which == 2) {
+        const float o = ImMax(2.0f, ImFloor(n / 5)), w = n - o; // a second window looks out from behind
+        frame(x, y + o, w);
+        d->AddRectFilled({x + o, y}, {x + n, y + t}, c);
+        d->AddRectFilled({x + n - t, y + t}, {x + n, y + w}, c);
+        d->AddRectFilled({x + o, y + t}, {x + o + t, y + o}, c);
+        d->AddRectFilled({x + w, y + w - t}, {x + n - t, y + w}, c);
+    } else {
+        const float h = (n - 1) / 2, cx = x + n / 2, cy = y + n / 2;
+        d->AddLine({cx - h, cy - h}, {cx + h, cy + h}, c, t * 1.1f);
+        d->AddLine({cx + h, cy - h}, {cx - h, cy + h}, c, t * 1.1f);
+    }
+}
+
+Group group() { ImDrawList* d = ImGui::GetWindowDrawList(); return {d, d->VtxBuffer.Size}; }
+void end(Group g, float a, ImVec2 move, float s, ImVec2 around) {
+    if (a >= 1 && move.x == 0 && move.y == 0 && s == 1) return;
+    for (int i = g.from; i < g.d->VtxBuffer.Size; i++) {
+        ImDrawVert& v = g.d->VtxBuffer[i];
+        v.pos = around + (v.pos - around) * s + move;
+        v.col = fade(v.col, a);
+    }
+}
+
+// Calls `out` with each line of text that fits in `max_w`.
+template <class F> static int wrap(ImFont* f, float size, std::string_view s, float max_w, F out) {
+    const char *b = s.data(), *e = b + s.size();
+    int n = 0;
+    while (b < e) {
+        const char* stop = f->CalcWordWrapPosition(px(size), b, e, max_w);
+        if (stop == b) stop++;
+        const char* end = stop;
+        while (end > b && end[-1] == ' ') end--;
+        out(n++, std::string_view(b, size_t(end - b)));
+        while (stop < e && *stop == ' ') stop++;
+        if (stop < e && *stop == '\n') stop++;
+        b = stop;
+    }
+    return n;
+}
+float paragraph(ImDrawList* d, ImFont* f, float size, float x, float top, ImU32 c, std::string_view s, float max_w, bool centered) {
+    const float h = px(size::line);
+    return top + h * float(wrap(f, size, s, max_w, [&](int i, std::string_view l) { text(d, f, size, centered ? ImFloor(x + (max_w - width(f, size, l)) / 2) : x, top + h * (float(i) + 0.5f), c, l, max_w); }));
+}
+float paragraph_height(ImFont* f, float size, std::string_view s, float max_w) { return px(size::line) * float(wrap(f, size, s, max_w, [](int, std::string_view) {})); }
+
+void shadow(ImDrawList* d, ImRect r, float round, float alpha) {
+    const float drop = px(size::shadow_drop);
+    for (float i = size::shadow_layers; i > 0; i--) { const float o = px(i * size::shadow_step); d->AddRectFilled(r.Min - ImVec2(o, o - drop), r.Max + ImVec2(o, o + drop), fade(color::shadow, alpha), px(round) + o); }
+}
+
+bool by_keyboard() { return GImGui->NavActivateId != 0 && GImGui->NavInputSource == ImGuiInputSource_Keyboard; }
 
 Hit hit(const char* id, ImRect r, bool enabled) {
     ImGui::SetCursorScreenPos(r.Min);
     if (!enabled) ImGui::BeginDisabled();
+    ImGui::SetNextItemAllowOverlap(); // a button may sit on a row that takes clicks itself
     bool clicked = ImGui::InvisibleButton(id, {ImMax(1.0f, r.GetWidth()), ImMax(1.0f, r.GetHeight())}, ImGuiButtonFlags_EnableNav);
     Hit h{ImGui::GetItemID(), ImGui::IsItemHovered(), ImGui::IsItemActive(), clicked, ImGui::IsItemFocused() && GImGui->NavCursorVisible, 0, 0, r};
     if (!enabled) ImGui::EndDisabled();
@@ -94,6 +159,14 @@ void focus_ring(ImDrawList* d, const Hit& h, float round) {
 bool button(const char* id, ImRect r, const char* label, const char* glyph, Look look, bool enabled) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     Hit h = hit(id, r, enabled);
+    if (look == Look::plain) {
+        d->AddRectFilled(r.Min, r.Max, fade(mix(color::fill, color::line, h.press), ImMax(h.hover, h.press)), px(radius::control));
+        const ImU32 c = enabled ? mix(label ? color::soft : color::muted, color::text, h.hover) : color::dim;
+        const float x = label ? digits(d, fonts.medium, type::body, ImFloor(r.GetCenter().x - (digits_width(fonts.medium, type::body, label) + (glyph ? px(size::icon + size::gap) : 0)) / 2) + (glyph ? px(size::icon + size::gap) : 0), r.GetCenter().y, c, label) : 0;
+        if (glyph) icon_at(d, glyph, label ? x - digits_width(fonts.medium, type::body, label) - px(size::gap) - px(size::icon) / 2 : r.GetCenter().x, r.GetCenter().y, c);
+        focus_ring(d, h, radius::control);
+        return h.clicked && enabled;
+    }
     const bool lit = look == Look::primary;
     float on = anim::to(h.id ^ 0x3u, enabled ? 1.0f : 0.0f, time::change), solid = anim::to(h.id ^ 0x4u, lit ? 1.0f : 0.0f, time::change);
     ImU32 light = mix(mix(color::text, color::light_hover, h.hover), color::light_press, h.press);
@@ -101,23 +174,85 @@ bool button(const char* id, ImRect r, const char* label, const char* glyph, Look
     d->AddRectFilled(r.Min, r.Max, mix(color::surface, mix(dark, light, solid), on), px(radius::control));
     if (solid < 1 || on < 1) d->AddRect(r.Min, r.Max, fade(mix(color::line, color::line_hover, h.hover * on), 1 - solid * on), px(radius::control), line_px(size::hairline));
     ImU32 ink = mix(color::dim, mix(color::text, color::on_light, solid), on);
-    float w = width(fonts.medium, type::body, label), g = glyph ? px(size::icon + size::gap) : 0, x = ImFloor(r.GetCenter().x - (w + g) / 2);
+    float w = digits_width(fonts.medium, type::body, label), g = glyph ? px(size::icon + size::gap) : 0, x = ImFloor(r.GetCenter().x - (w + g) / 2);
     if (glyph) icon_at(d, glyph, x + px(size::icon) / 2, r.GetCenter().y, ink);
-    text(d, fonts.medium, type::body, x + g, r.GetCenter().y, ink, label);
+    digits(d, fonts.medium, type::body, x + g, r.GetCenter().y, ink, label);
     focus_ring(d, h, radius::control);
     return h.clicked && enabled;
 }
-void tooltip(ImVec2 a, std::string_view s, float alpha) {
-    ImDrawList* d = ImGui::GetForegroundDrawList();
-    float w = width(fonts.medium, type::body, s) + px(size::gap) * 2.5f, h = px(size::tooltip_h), edge = px(size::gap), sw = ImGui::GetIO().DisplaySize.x;
-    ImVec2 p(ImFloor(ImClamp(a.x - w / 2, edge, ImMax(edge, sw - w - edge))), ImFloor(a.y - h - px(size::gap)));
-    for (int i = 5; i > 0; i--) { float o = px(float(i)) * 1.5f; d->AddRectFilled(p - ImVec2(o, o - px(3)), p + ImVec2(w + o, h + o + px(3)), fade(color::shadow, alpha), px(radius::small) + o); }
-    d->AddRectFilled(p, p + ImVec2(w, h), fade(color::raised, alpha), px(radius::small));
-    d->AddRect(p, p + ImVec2(w, h), fade(color::line_hover, alpha), px(radius::small), line_px(size::hairline));
-    text(d, fonts.medium, type::body, p.x + px(size::gap) * 1.25f, p.y + h / 2, fade(color::text, alpha), s);
+float button_width(const char* label, const char* glyph) { return ImMax(px(size::button_min), ImCeil(digits_width(fonts.medium, type::body, label)) + (glyph ? px(size::icon + size::gap) : 0) + px(size::control_pad) * 2); }
+
+bool toggle(const char* id, ImVec2 at, bool on) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float w = px(size::toggle_w), h = px(size::toggle_h), k = px(size::knob), in = ImFloor((h - k) / 2);
+    const float y = ImFloor(at.y - h / 2);
+    Hit c = hit(id, {at.x - w, y, at.x, y + h});
+    const float t = anim::spring(c.id ^ 0x3u, on ? 1.0f : 0.0f, time::change), f = anim::to(c.id ^ 0x4u, on ? 1.0f : 0.0f, time::change);
+    d->AddRectFilled(c.r.Min, c.r.Max, mix(mix(color::fill, color::line_hover, c.hover), mix(color::text, color::light_hover, c.hover), f), h / 2);
+    const float x = ImFloor(ImLerp(c.r.Min.x + in, c.r.Max.x - in - k, t) + 0.5f);
+    d->AddRectFilled({x, y + in}, {x + k, y + in + k}, mix(color::muted, color::on_light, f), k / 2);
+    focus_ring(d, c, size::toggle_h / 2);
+    return c.clicked;
 }
 
-int segments(const char* id, ImVec2 at, const Segment* s, int n, int selected) {
+void open_menu(const char* id) { ImGui::OpenPopup(id); }
+int menu(const char* id, ImVec2 at, const MenuItem* items, int n) {
+    if (!ImGui::IsPopupOpen(id)) return -1;
+    const float pad = px(size::menu_pad), rh = px(size::menu_row), w = px(size::menu_w), h = pad * 2 + rh * float(n), edge = px(size::gap);
+    const ImVec2 full = ImGui::GetIO().DisplaySize;
+    ImVec2 p(ImFloor(ImClamp(at.x - w, edge, full.x - w - edge)), ImFloor(at.y));
+    if (p.y + h > full.y - edge) p.y = ImFloor(full.y - edge - h);
+    ImGui::SetNextWindowPos(p);
+    ImGui::SetNextWindowSize({w, h});
+    int chosen = -1;
+    if (!ImGui::BeginPopup(id, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) return -1;
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float in = anim::enter(ImGui::GetID("in"), time::menu);
+    Group g = group();
+    ImGui::PushClipRect({0, 0}, full, false);
+    shadow(d, {p, p + ImVec2(w, h)}, radius::control, 1);
+    d->AddRectFilled(p, p + ImVec2(w, h), color::raised, px(radius::control));
+    d->AddRect(p, p + ImVec2(w, h), color::line_hover, px(radius::control), line_px(size::hairline));
+    for (int i = 0; i < n; i++) {
+        ImRect r(p.x + pad, p.y + pad + rh * float(i), p.x + w - pad, p.y + pad + rh * float(i + 1));
+        Hit c = hit(items[i].label, r, items[i].enabled);
+        d->AddRectFilled(r.Min, r.Max, fade(color::row_selected, c.hover), px(radius::small));
+        const ImU32 ink = items[i].enabled ? mix(color::soft, color::text, c.hover) : color::dim;
+        icon_at(d, items[i].glyph, r.Min.x + px(size::pad + size::half / 2), r.GetCenter().y, items[i].enabled ? mix(color::muted, color::text, c.hover) : color::dim, size::icon_small);
+        text(d, fonts.regular, type::body, r.Min.x + px(size::wide + size::half), r.GetCenter().y, ink, items[i].label, r.GetWidth() - px(size::wide + size::pad));
+        focus_ring(d, c, radius::small);
+        if (c.clicked) { chosen = i; ImGui::CloseCurrentPopup(); }
+    }
+    ImGui::PopClipRect();
+    // It grows out of the button that opened it.
+    end(g, in, {}, reduced_motion ? 1.0f : 0.97f + 0.03f * in, {at.x, p.y});
+    ImGui::EndPopup();
+    return chosen;
+}
+
+void tooltip(ImVec2 a, std::string_view s, float alpha) {
+    ImDrawList* d = ImGui::GetForegroundDrawList();
+    const float side = px(size::step), full = width(fonts.medium, type::body, s), room = ImMin(px(size::tooltip_w), ImGui::GetIO().DisplaySize.x - px(size::page) * 2);
+    const bool one = full <= room;
+    const float w = ImCeil(one ? full : room) + side * 2, h = one ? px(size::tooltip_h) : paragraph_height(fonts.medium, type::body, s, room) + side, edge = px(size::gap);
+    const ImVec2 p(ImFloor(ImClamp(a.x - w / 2, edge, ImMax(edge, ImGui::GetIO().DisplaySize.x - w - edge))), ImFloor(ImMax(edge, a.y - h - edge)));
+    shadow(d, {p, p + ImVec2(w, h)}, radius::small, alpha * 0.7f);
+    d->AddRectFilled(p, p + ImVec2(w, h), fade(color::raised, alpha), px(radius::small));
+    d->AddRect(p, p + ImVec2(w, h), fade(color::line_hover, alpha), px(radius::small), line_px(size::hairline));
+    if (one) text(d, fonts.medium, type::body, p.x + side, p.y + h / 2, fade(color::text, alpha), s);
+    else paragraph(d, fonts.medium, type::body, p.x + side, p.y + side / 2, fade(color::text, alpha), s, room);
+}
+
+float segments_width(const Segment* s, int n) {
+    float w = 0;
+    for (int i = 0; i < n; i++) {
+        char b[16];
+        snprintf(b, sizeof b, s[i].count < 1000 ? "%d" : "%d,%03d", s[i].count < 1000 ? s[i].count : s[i].count / 1000, s[i].count % 1000);
+        w += px(size::control_pad) * 2 + ImCeil(width(fonts.medium, type::body, s[i].label)) + (s[i].count < 0 ? 0 : px(size::badge_gap) + digits_width(fonts.medium, type::body, b));
+    }
+    return w;
+}
+int segments(const char* id, ImVec2 at, const Segment* s, int n, int selected, bool enabled) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     ImGui::PushID(id);
     float h = px(size::control), x = at.x, pad = px(size::control_pad), sx = 0, sw = 0;
@@ -126,9 +261,10 @@ int segments(const char* id, ImVec2 at, const Segment* s, int n, int selected) {
     char num[8][16];
     IM_ASSERT(n <= 8);
     for (int i = 0; i < n; i++) {
-        if (s[i].count < 1000) snprintf(num[i], sizeof num[i], "%d", s[i].count);
+        if (s[i].count < 0) num[i][0] = 0;
+        else if (s[i].count < 1000) snprintf(num[i], sizeof num[i], "%d", s[i].count);
         else snprintf(num[i], sizeof num[i], "%d,%03d", s[i].count / 1000, s[i].count % 1000);
-        w[i] = pad * 2 + ImCeil(width(fonts.medium, type::body, s[i].label)) + px(6) + digits_width(fonts.medium, type::body, num[i]);
+        w[i] = pad * 2 + ImCeil(width(fonts.medium, type::body, s[i].label)) + (num[i][0] ? px(size::badge_gap) + digits_width(fonts.medium, type::body, num[i]) : 0);
         pos[i] = {x, at.y};
         if (i == selected) { sx = x - at.x; sw = w[i]; }
         x += w[i];
@@ -137,15 +273,15 @@ int segments(const char* id, ImVec2 at, const Segment* s, int n, int selected) {
     // One plate slides between the choices, so it is clear where the selection went.
     ImGuiID plate = ImGui::GetID("plate");
     float bx = at.x + anim::spring(plate, sx, time::segment), bw = anim::spring(plate + 1, sw, time::segment);
-    float in = px(3);
+    float in = px(size::segment_in);
     d->AddRectFilled({ImFloor(bx + in), at.y + in}, {ImFloor(bx + bw - in), at.y + h - in}, color::fill, px(radius::small));
     int clicked = -1;
     for (int i = 0; i < n; i++) {
         ImGui::PushID(i);
-        Hit c = hit("s", {pos[i], pos[i] + ImVec2(w[i], h)});
+        Hit c = hit("s", {pos[i], pos[i] + ImVec2(w[i], h)}, enabled);
         float on = anim::to(c.id ^ 0x3u, i == selected ? 1.0f : 0.0f, time::change);
         float cy = at.y + h / 2, e = text(d, fonts.medium, type::body, pos[i].x + pad, cy, mix(mix(color::muted, color::soft, c.hover), color::text, on), s[i].label);
-        digits(d, fonts.medium, type::body, e + px(6), cy, s[i].warn && s[i].count ? color::accent : color::muted, num[i]);
+        if (num[i][0]) digits(d, fonts.medium, type::body, e + px(size::badge_gap), cy, s[i].warn && s[i].count ? color::accent : color::muted, num[i]);
         focus_ring(d, c, radius::control);
         if (c.clicked) clicked = i;
         ImGui::PopID();
@@ -157,31 +293,81 @@ int segments(const char* id, ImVec2 at, const Segment* s, int n, int selected) {
 bool search_box(const char* id, ImRect r, char* buf, size_t n, const char* hint) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     ImGui::PushID(id);
-    float cy = r.GetCenter().y, left = px(38), right = px(34);
+    float cy = r.GetCenter().y, left = px(size::search_left), right = px(size::search_right);
     bool over = ImGui::IsMouseHoveringRect(r.Min, r.Max);
     ImGuiID iid = ImGui::GetID("##in");
     bool on = ImGui::GetActiveID() == iid;
     float h = anim::to(iid ^ 0x1u, over ? 1.0f : 0.0f, time::hover), f = anim::to(iid ^ 0x2u, on ? 1.0f : 0.0f, time::hover);
     d->AddRectFilled(r.Min, r.Max, color::recessed, px(radius::control));
-    d->AddRect(r.Min, r.Max, mix(mix(color::line, color::line_hover, h), color::muted, f), px(radius::control), line_px(1));
-    icon_at(d, icon::search, r.Min.x + px(20), cy, mix(color::dim, color::soft, f));
+    d->AddRect(r.Min, r.Max, mix(mix(color::line, color::line_hover, h), color::muted, f), px(radius::control), line_px(size::hairline));
+    icon_at(d, icon::search, r.Min.x + px(size::search_icon), cy, mix(color::dim, color::soft, f));
     if (!buf[0]) text(d, fonts.regular, type::body, r.Min.x + left, cy, color::muted, hint);
     ImGui::PushFont(fonts.regular, px(type::body));
-    ImGui::SetCursorScreenPos({r.Min.x + left, ImFloor(cy - ImGui::GetFontSize() / 2)});
+    // The field is higher than its letters, or the tail of a g would be cut off.
+    const float above = px(size::half);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {0, above});
+    ImGui::SetCursorScreenPos({r.Min.x + left, top_of(fonts.regular, type::body, cy) - above});
     ImGui::SetNextItemWidth(r.GetWidth() - left - right);
     bool changed = ImGui::InputText("##in", buf, n, ImGuiInputTextFlags_EscapeClearsAll);
+    ImGui::PopStyleVar();
     ImGui::PopFont();
     if (over && !buf[0] && ImGui::IsMouseClicked(0) && !on) ImGui::SetKeyboardFocusHere(-1);
     if (over) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
     if (buf[0]) {
         Hit x = hit("clear", {{r.Max.x - right, r.Min.y}, r.Max});
-        icon_at(d, icon::close, r.Max.x - px(18), cy, mix(color::muted, color::text, x.hover), size::icon_small);
+        icon_at(d, icon::close, r.Max.x - ImFloor(right / 2), cy, mix(color::muted, color::text, x.hover), size::icon_small);
         focus_ring(d, x, radius::control);
         if (x.hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
         if (x.clicked) { buf[0] = 0; changed = true; }
     }
     ImGui::PopID();
     return changed;
+}
+
+float Scroller::run(const char* id, ImRect v, float content, float step) {
+    ImGuiIO& io = ImGui::GetIO();
+    view_ = v;
+    content_ = content;
+    most_ = ImMax(0.0f, content - v.GetHeight());
+    over_ = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(v.Min, v.Max);
+    if (over_ && io.MouseWheel != 0) to_ -= io.MouseWheel * step;
+    bar_ = {};
+    if (most_ > 0) {
+        const float in = px(size::half), top = v.Min.y + in, room = v.GetHeight() - in * 2, thumb = ImMax(px(size::scrollbar_min), room * v.GetHeight() / content);
+        const float y = top + (room - thumb) * ImSaturate(s_.x / most_);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        bar_ = hit(id, {v.Max.x - px(size::scrollbar + size::scrollbar_edge * 2), top, v.Max.x, top + room});
+        ImGui::PopItemFlag();
+        if (bar_.held) {
+            if (grab_ < 0) grab_ = io.MousePos.y >= y && io.MousePos.y <= y + thumb ? io.MousePos.y - y : thumb / 2;
+            to_ = (io.MousePos.y - grab_ - top) / ImMax(1.0f, room - thumb) * most_;
+            jump_ = true;
+        } else grab_ = -1;
+    }
+    to_ = ImFloor(ImClamp(to_, 0.0f, most_));
+    s_.target = to_;
+    if (!jump_ && !reduced_motion && ImFabs(s_.x - to_) > 0.5f) { s_.step(anim::dt(), time::scroll, 0); anim::keep_moving(); }
+    else s_ = {to_, 0, to_};
+    jump_ = false;
+    return ImFloor(s_.x + 0.5f);
+}
+void Scroller::show(float top, float bottom) {
+    const float h = view_.GetHeight();
+    if (h <= 0) return;
+    const float soft = px(size::pad); // clear of the ends, where rows fade out
+    if (top - soft < to_) go(top - soft); else if (bottom + soft > to_ + h) go(bottom + soft - h);
+}
+void Scroller::draw() {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    // Rows fade out at both ends instead of being cut off there.
+    const float soft = px(size::pad);
+    if (most_ - s_.x > 0.5f) d->AddRectFilledMultiColor({view_.Min.x, view_.Max.y - soft}, view_.Max, fade(color::canvas, 0), fade(color::canvas, 0), color::canvas, color::canvas);
+    if (s_.x > 0) d->AddRectFilledMultiColor(view_.Min, {view_.Max.x, view_.Min.y + soft}, color::canvas, color::canvas, fade(color::canvas, 0), fade(color::canvas, 0));
+    if (most_ <= 0) return;
+    const float in = px(size::half), top = view_.Min.y + in, room = view_.GetHeight() - in * 2, thumb = ImMax(px(size::scrollbar_min), room * view_.GetHeight() / content_);
+    const float y = ImFloor(top + (room - thumb) * ImSaturate(s_.x / most_)), x = view_.Max.x - px(size::scrollbar + size::scrollbar_edge);
+    const float o = anim::to(bar_.id ^ 0x9u, over_ || bar_.held ? 1.0f : 0.0f, time::change);
+    d->AddRectFilled({x, y}, {x + px(size::scrollbar), ImFloor(y + thumb)}, mix(color::line, mix(color::line_hover, color::dim, ImMax(bar_.hover, bar_.press)), o), px(size::scrollbar) / 2);
 }
 
 } // namespace ui

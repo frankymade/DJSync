@@ -19,7 +19,7 @@ target_compile_definitions(sqlite3mc PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOA
 target_compile_options(sqlite3mc PRIVATE /W0)
 
 add_library(djsync_core STATIC
-  src/core/win.cpp src/core/serato.cpp src/core/tagfile.cpp src/core/tagwrite.cpp src/core/mpeg.cpp src/core/rekordbox.cpp src/core/rbwrite.cpp src/core/journal.cpp src/core/library.cpp src/core/sync.cpp src/core/engine.cpp)
+  src/core/win.cpp src/core/serato.cpp src/core/tagfile.cpp src/core/tagwrite.cpp src/core/mpeg.cpp src/core/rekordbox.cpp src/core/rbwrite.cpp src/core/journal.cpp src/core/library.cpp src/core/sync.cpp src/core/engine.cpp src/core/rbxml.cpp)
 target_include_directories(djsync_core PUBLIC src)
 target_compile_definitions(djsync_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(djsync_core PUBLIC /utf-8 /W4 /permissive-)
@@ -46,15 +46,16 @@ target_compile_definitions(imgui PUBLIC IMGUI_DEFINE_MATH_OPERATORS IMGUI_ENABLE
 target_compile_options(imgui PRIVATE /W0)
 target_link_libraries(imgui PUBLIC freetype d3d11 dxgi dwmapi)
 
-add_library(djsync_ui STATIC src/ui/anim.cpp src/ui/draw.cpp src/ui/fonts.cpp src/ui/window.cpp src/app/library_view.cpp src/app/app.cpp src/app/sample.cpp)
+add_library(djsync_ui STATIC src/ui/anim.cpp src/ui/draw.cpp src/ui/fonts.cpp src/ui/window.cpp src/app/format.cpp src/app/library_view.cpp src/app/app.cpp src/app/pages.cpp)
+target_compile_definitions(djsync_ui PRIVATE DJSYNC_VERSION="${PROJECT_VERSION}")
 target_include_directories(djsync_ui PUBLIC src)
 target_compile_definitions(djsync_ui PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(djsync_ui PUBLIC /utf-8 /W4 /permissive-)
-target_link_libraries(djsync_ui PUBLIC imgui shell32)
+target_link_libraries(djsync_ui PUBLIC imgui shell32 ole32 avrt)
 
-add_executable(DJSync WIN32 src/app/main.cpp assets/app/app.rc assets/app/DJSync.manifest)
-target_link_libraries(DJSync PRIVATE djsync_ui)
-add_executable(djsync-shots tests/shots.cpp assets/app/app.rc assets/app/DJSync.manifest)
+add_executable(DJSync WIN32 src/app/main.cpp src/app/worker.cpp assets/app/app.rc assets/app/DJSync.manifest)
+target_link_libraries(DJSync PRIVATE djsync_ui djsync_core)
+add_executable(djsync-shots tests/shots.cpp tests/sample.cpp assets/app/app.rc assets/app/DJSync.manifest)
 target_link_libraries(djsync-shots PRIVATE djsync_ui)
 
 enable_testing()

@@ -66,7 +66,7 @@ std::optional<FileChange> Snapshot::write_tags(const fs::path& file, const serat
     return c;
 }
 
-std::vector<RbResult> Snapshot::write_rekordbox(const fs::path& db, const std::vector<RbTrackEdit>& tracks) {
+std::vector<RbResult> Snapshot::write_rekordbox(const fs::path& db, const std::vector<RbTrackEdit>& tracks, const Tick& tick) {
     if (process_running(rekordbox_exe)) throw std::runtime_error("rekordbox is open. Close it, then try again");
     const std::string before = database_state(db);
     fs::path backup = dir_ / "rekordbox", work = dir_ / "work";
@@ -89,7 +89,7 @@ std::vector<RbResult> Snapshot::write_rekordbox(const fs::path& db, const std::v
                 old.push_back(a);
             }
     }
-    auto result = apply_to_copy(work / db.filename(), tracks);
+    auto result = apply_to_copy(work / db.filename(), tracks, tick);
     if (std::none_of(result.begin(), result.end(), [](auto& r) { return r.changed > 0; })) return result;
     // Tracks that were skipped have nothing to restore.
     std::set<std::string> changed;
