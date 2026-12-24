@@ -2,7 +2,7 @@
 
 What real files show, compared with the published documentation.
 
-Evidence so far: a read-only survey of one real library (581 MP3, 859 FLAC, 128 AIFF, 29 WAV, 21 M4A) from Serato DJ Pro 5.0.0, and one rekordbox 6.8.5 database holding 54 tracks and a single hot cue. No audio file or database was modified.
+Evidence so far: a read-only survey of one real library (581 MP3, 859 FLAC, 128 AIFF, 29 WAV, 21 M4A) from Serato DJ Pro 5.0.0, one rekordbox 6.8.5 database, and a hand-run test with ten test tracks loaded into both programs (33 database snapshots, one per change). DJSync itself modified no audio file or database.
 
 Status words: **confirmed** (matches the documentation), **differs** (real files win), **open** (not proven; the feature stays off).
 
@@ -15,7 +15,7 @@ Status words: **confirmed** (matches the documentation), **differs** (real files
 - **Confirmed.** WAV: the same frames in a RIFF chunk named `id3 ` (lower case). Three files had one.
 - **Confirmed.** FLAC: `SERATO_MARKERS_V2`, base64, wrapped. No `Markers_`.
 - **Confirmed.** M4A: `----:com.serato.dj:markers` and `markersv2`.
-- **Open.** AIFF: none of the 128 files carries a Serato tag, so the layout is unproven.
+- **Confirmed.** AIFF: an ID3v2.4 tag in a chunk named `ID3 ` (upper case), with the same `GEOB` frames and the 22-byte `Markers_` entries. Evidence is one file tagged by Serato 5; none of the 128 library files has a Serato tag.
 - Two FLAC files have an ID3 tag in front of the FLAC data. The reader handles it.
 - One MP3 has both marker tags twice. Which one Serato uses is **open**; such files must not be written.
 
@@ -70,7 +70,7 @@ The newer form appears almost only in files that also hold a `Serato Tempo Map` 
 
 ### M4A priming
 
-Some M4A files also carry `primingoffset`, a base64 big-endian integer. Values seen: 2112 and 1088 samples. 2112 is the usual AAC encoder delay. How it affects cue positions is **open**.
+Some M4A files also carry `primingoffset`, a base64 big-endian integer. Values seen: 2112 and 1088 samples. 2112 is the usual AAC encoder delay. Serato 5 wrote 2112 to both M4A test files although their containers declare 1024 and 1600 samples, so the value does not come from the container. See Timing for its effect.
 
 ## rekordbox 6.8.5
 
@@ -85,7 +85,24 @@ Some M4A files also carry `primingoffset`, a base64 big-endian integer. Values s
 - **Confirmed.** Hot cue A is `Kind` 1, `OutMsec` is -1, and `InFrame` is `floor(ms * 0.15)` (96945 gives 14541).
 - A new, uncolored hot cue has `Color` -1. `ColorTableIndex`, `ActiveLoop`, `Comment`, `BeatLoopSize` and `CueMicrosec` are NULL.
 - `usn` and `rb_local_usn` are NULL on the cue row itself.
-- **Open.** `Kind` for D to H, colors, names, and moving or deleting a cue. These need the edit test below.
+- **Confirmed.** `Kind` 4 is skipped: C is 3 and D is 5. E to H as 6 to 9 follows the published list but was not tested here.
+- **Confirmed.** `InMpegFrame` and `InMpegAbs` are 0 for a cue added to CBR and VBR MP3s, and `InPointSeekInfo` is NULL. **Differs:** the published notes expects in-file offsets for VBR MP3.
+- WAV, AIFF, M4A and MP3 cues have NULL `InPointSeekInfo`. Only FLAC cues carry seek info.
+- The analysis files (`ANLZ0000.DAT` and `.EXT`) hold no cues: their cue lists stay empty. The database is the only place to write.
+
+What each edit changes (track 08, one edit at a time):
+
+| Edit | `djmdCue` |
+| --- | --- |
+| add | new row |
+| move (clear the pad, set it again) | old row removed, new row with a new `ID` and `UUID` |
+| color | `ColorTableIndex` NULL to 62, `updated_at`; `Color` stays -1 |
+| name | `Comment`, `updated_at` |
+| delete | row removed; `rb_local_deleted` is never set |
+
+Every edit also rewrites the track's `contentCue.Cues`, and updates `rb_local_usn` and `updated_at` on both `contentCue` and `djmdContent`. `djmdContent.CueUpdated` goes from NULL to 1 on the first edit, then up by at least 1 per edit.
+
+- **Open.** Which RGB value each `ColorTableIndex` stands for. Only index 62 has been seen.
 
 ### FLAC cues need a file offset
 
@@ -97,7 +114,7 @@ Some M4A files also carry `primingoffset`, a base64 big-endian integer. Values s
 2. byte offset of that frame, counted from the first audio frame (the bytes there are `ff f8`, a frame header)
 3. block size
 
-`OutPointSeekInfo` is `0,0,0` when there is no loop. This is one sample; writing cues to FLAC stays off until more rows agree.
+`OutPointSeekInfo` is `0,0,0` when there is no loop. **Confirmed** on five cues in two files: the first number is the cue's sample rounded down to a block, and the byte offset points at a frame header carrying the matching frame number. Both files use fixed 4096-sample blocks; FLACs with variable blocks stay off.
 
 ### `contentCue`
 
@@ -108,11 +125,29 @@ Some M4A files also carry `primingoffset`, a base64 big-endian integer. Values s
 
 ### Counters
 
-After one added cue, `djmdContent.rb_local_usn` was 4264 and `contentCue.rb_local_usn` was 4265, so the track row was numbered first. `localUpdateCount` stood at 4268. Exact increments per action are **open**.
+After one added cue, `djmdContent.rb_local_usn` was 4264 and `contentCue.rb_local_usn` was 4265, so the track row was numbered first. **Confirmed** by the edit test: the track row takes the next number, `contentCue` the one after, and `agentRegistry.localUpdateCount` ends at least as high as the last number used. Some edits skip a number. `usn` stays NULL on new rows, and cue rows never get an `rb_local_usn`.
 
 ## Timing
 
-**Open.** The published rule comes from comparing Traktor with rekordbox. Neither source covers Serato or states a direction.
+Two independent measurements on the click tracks: the cues placed by hand, and the beatgrid each program computed. The click is at exactly 10.000 s in the source audio.
+
+| Track | Decoded, nothing trimmed | Serato cue | rekordbox cue | Serato beat | rekordbox beat |
+| --- | --- | --- | --- | --- | --- |
+| MP3 A, no header | 10025 | 10031 | 10024 | 10030 | 10024 |
+| MP3 B, Lavc | 10025 | 10046 | 10050 | 10050 | 10050 |
+| MP3 C, LAME bad CRC | 10025 | 10046 | 10050 | 10050 | 10050 |
+| MP3 D, LAME good CRC | 10025 | 10047 | 10044 | 10050 | 10050 |
+| MP3 D, VBR | 10025 | 10046 | 10050 | 10050 | 10050 |
+| WAV | 10000 | 9996 | 10000 | 10000 | 10000 |
+| AIFF | 10000 | 9998 | 10000 | 10000 | 10000 |
+| FLAC | 10000 | 10006 | 10000 | 10000 | 10000 |
+| M4A | 10023 | 9950 | 10022 | 9952 | 10022 |
+
+Serato beats are extended from the first anchor in `Serato Tempo Map`; those anchors look rounded to 10 ms except on M4A. All rekordbox cues except MP3 D (CBR) sit exactly on its beatgrid, so they were probably snapped and are not independent of the beat column. Hand placement in Serato is good to about 6 ms.
+
+- **MP3, all header types: no offset.** **Differs** from the published 26 ms rule, which compares Traktor with rekordbox. Serato and rekordbox both leave the encoder delay in, and both count the Info/Xing frame as 26 ms of audio. Type A differs by 6 ms, within the rounding and placement error.
+- **WAV, AIFF, FLAC: no offset.**
+- **M4A: offset, not yet safe to apply.** Serato's beat is exactly 2112 samples before the true position; rekordbox is late by the container's own priming (1024 samples here). Serato is therefore 71 ms earlier on this file. The one real M4A has different priming (1600), and its result is unclear because its cues were not on a known point. M4A cue sync stays off until a real-encoder file confirms the rule.
 
 MP3 header types in the real library:
 
@@ -131,8 +166,9 @@ Case C does not occur in this library, so it can be tested only with a synthetic
 
 ## Still to measure
 
-1. Timing offset per format and MP3 header type.
-2. Row changes in `master.db` when a cue is added, moved, recolored, renamed and deleted.
-3. `InMpegFrame` and `InMpegAbs` for VBR MP3, and whether CBR MP3s use them.
-4. AIFF tag layout.
-5. Whether `rekordboxAgent.exe` keeps the database open after rekordbox closes.
+1. M4A offset on files with other priming values.
+2. The RGB value of each `ColorTableIndex`.
+3. rekordbox pads E to H.
+4. Whether Serato overwrites tags that changed while it was open.
+
+After rekordbox was closed, no `rekordbox` process of any name was left running (checked once).

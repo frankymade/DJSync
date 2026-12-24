@@ -1,5 +1,6 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "core/mpeg.hpp"
+#include "core/rekordbox.hpp"
 #include "core/serato.hpp"
 #include "doctest.h"
 
@@ -65,3 +66,12 @@ TEST_CASE("M4A Markers_ uses 19-byte entries") {
 }
 
 TEST_CASE("crc16 check value") { CHECK(crc16(bytes("123456789")) == 0xBB3D); }
+
+TEST_CASE("rekordbox pad numbers skip Kind 4") {
+    auto slot = [](int kind) { RbCue c; c.kind = kind; return c.slot(); };
+    CHECK_FALSE(slot(0));
+    CHECK(slot(1) == 0);
+    CHECK(slot(3) == 2);
+    CHECK_FALSE(slot(4));
+    CHECK(slot(5) == 3);
+}
