@@ -14,7 +14,7 @@ namespace app {
 // Runs the engine on a thread of its own. Only that thread touches files and databases; the window only sees finished results.
 class Worker : public Backend {
 public:
-    Worker(App& app, std::filesystem::path data, std::filesystem::path rekordbox);
+    Worker(App& app, std::filesystem::path data, std::filesystem::path rekordbox, std::filesystem::path serato);
     ~Worker() override;
     ui::Place place;                  // of the window, kept with the settings
 
@@ -33,10 +33,12 @@ public:
     void start_fresh(const std::string& file) override;
     void export_missing(int64_t folder) override;
     void pick_folder() override;
-    void pick_rekordbox() override;
-    void forget_rekordbox() override;
+    void find_music() override;
+    void pick_library(Program p) override;
+    void forget_library(Program p) override;
     void open_folder(int64_t folder) override;
     void open_backups() override;
+    void open_licenses() override;
     void look_again() override;
     void start_with_windows(bool on) override;
     void settings_changed() override;
@@ -44,7 +46,7 @@ public:
     void shut_down();                 // finishes the file being written and stops; safe to call twice
 
 private:
-    enum class Kind { quick, check, sync, preview };
+    enum class Kind { quick, check, look, sync, preview };
     struct Job { Kind kind = Kind::quick; int64_t folder = 0; std::shared_ptr<std::atomic<bool>> cancel; std::function<void(const Job&)> run; };
     struct Progress { Kind kind = Kind::quick; int64_t folder = 0; const char* stage = nullptr; size_t done = 0, total = 0; float part = 0; };
 
@@ -61,6 +63,7 @@ private:
     int64_t folder_of(const std::string& file) const;
     void show_lists();
     void show_programs();
+    void look_for_music();            // counts the tracks of both libraries and finds the folders they are in
     struct Watch { std::thread thread; std::atomic<bool> on = false; };
     void watch(Watch& w, const wchar_t* exe, std::function<void()> closed);
     void wait_for_rekordbox();
@@ -71,9 +74,10 @@ private:
     void load();
 
     App& app_;
-    const std::filesystem::path data_, given_; // `given_`: the rekordbox library named on the command line
-    std::string chosen_;              // the one the user picked in Settings; window thread
-    std::filesystem::path start_with_;
+    const std::filesystem::path data_, given_, given_serato_; // `given_`: the rekordbox library named on the command line
+    std::string chosen_, chosen_serato_; // the ones the user picked; window thread
+    std::filesystem::path start_with_, serato_library_;
+    bool own_rekordbox_ = false;      // the library in use was picked or named, not found; worker thread
     std::atomic<Program> primary_ = Program::serato;
 
     std::mutex lock_;                 // guards the next five

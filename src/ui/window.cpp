@@ -523,6 +523,7 @@ void show_in_explorer(const std::filesystem::path& p) {
     if (std::filesystem::is_directory(p, e)) { ShellExecuteW(window.hwnd, L"open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL); return; }
     if (PIDLIST_ABSOLUTE id = ILCreateFromPathW(p.c_str())) { SHOpenFolderAndSelectItems(id, 0, nullptr, 0); ILFree(id); }
 }
+void open_text(const std::filesystem::path& p) { ShellExecuteW(window.hwnd, nullptr, p.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
 
 int run_window(const Host& h, Place& place, bool in_tray) {
     host = &h;

@@ -12,13 +12,13 @@ static bool supported_windows() {
     return q && q(&v) == 0 && (v.dwMajorVersion > 10 || (v.dwMajorVersion == 10 && v.dwBuildNumber >= 17763));
 }
 
-// DJSync.exe [--tray] [--data <folder>] [--rekordbox <master.db>] [--frame-log <file>] [--startup-root <registry key>] [--rekordbox-process <name.exe>]
+// DJSync.exe [--tray] [--data <folder>] [--rekordbox <master.db>] [--serato <library>] [--frame-log <file>] [--startup-root <registry key>] [--rekordbox-process <name.exe>]
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!supported_windows()) {
         MessageBoxW(nullptr, L"DJSync needs Windows 10 (version 1809 or later) or Windows 11.", L"DJSync", MB_ICONINFORMATION);
         return 1;
     }
-    std::filesystem::path data, rekordbox, frame_log;
+    std::filesystem::path data, rekordbox, serato, frame_log;
     bool in_tray = false;
     int n = 0;
     wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
@@ -26,7 +26,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const std::wstring_view k = a[i];
         if (k == L"--tray") { in_tray = true; continue; }
         if (i + 1 == n) break;
-        if (k == L"--data") data = a[++i]; else if (k == L"--rekordbox") rekordbox = a[++i]; else if (k == L"--frame-log") frame_log = a[++i]; else if (k == L"--startup-root") djsync::startup_root = a[++i]; else if (k == L"--rekordbox-process") { static std::wstring name; name = a[++i]; djsync::rekordbox_exe = name.c_str(); }
+        if (k == L"--data") data = a[++i]; else if (k == L"--rekordbox") rekordbox = a[++i]; else if (k == L"--serato") serato = a[++i]; else if (k == L"--frame-log") frame_log = a[++i]; else if (k == L"--startup-root") djsync::startup_root = a[++i]; else if (k == L"--rekordbox-process") { static std::wstring name; name = a[++i]; djsync::rekordbox_exe = name.c_str(); }
     }
     LocalFree(a);
     if (data.empty()) {
@@ -58,7 +58,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!first) return 0;
     std::vector<float> log;
     app::App app;
-    app::Worker worker(app, data, rekordbox);
+    app::Worker worker(app, data, rekordbox, serato);
     ui::Host host;
     host.title = L"DJSync";
     host.mark = title;

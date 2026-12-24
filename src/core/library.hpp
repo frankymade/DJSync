@@ -25,6 +25,21 @@ struct LibResult {
     bool in_use = false;              // another program has the file open; worth another try
 };
 
+// A copy of a program's database, to read from. The real file is never opened: SQLite may create side files next to it.
+class PrivateCopy {
+public:
+    PrivateCopy(const std::filesystem::path& db, const std::filesystem::path& scratch, const char* program);
+    ~PrivateCopy() { clear(); }
+    PrivateCopy(const PrivateCopy&) = delete;
+    PrivateCopy& operator=(const PrivateCopy&) = delete;
+    std::filesystem::path file;
+    std::string state;
+
+private:
+    void clear();
+    std::filesystem::path dir_;
+};
+
 class LibraryProvider {
 public:
     virtual ~LibraryProvider() = default;
@@ -50,7 +65,8 @@ public:
     std::vector<LibResult> write(Snapshot& snapshot, const std::vector<LibEdit>& edits, const Tick& tick = {}) override;
     // The library rekordbox itself is set to use, or empty if it is not installed.
     static std::filesystem::path find_database();
-    // After read(): why this database may only be read, or empty.
+    std::vector<std::string> track_paths(); // of the whole collection, as rekordbox stores them
+    // After either: why this database may only be read, or empty.
     const std::string& read_only() const { return read_only_; }
 
 private:

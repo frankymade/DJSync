@@ -73,7 +73,11 @@ static std::string ago(int hours) { // a time in the way the engine stores it
 SampleBackend::SampleBackend(App& a) : app_(a) {
     a.backend = this;
     a.started = true;
-    a.programs = {true, "C:\\Users\\Me\\AppData\\Roaming\\Pioneer\\rekordbox\\master.db", ""};
+    a.programs.serato_installed = true;
+    a.programs.serato = {"C:\\Users\\Me\\AppData\\Local\\Serato\\Library\\master.sqlite", false, 2310};
+    a.programs.rekordbox = {"C:\\Users\\Me\\AppData\\Roaming\\Pioneer\\rekordbox\\master.db", false, 1486};
+    a.music = {{"Music", "D:\\Music", 2104, 1448}, {"House", "D:\\Music\\House", 1248, 1210}, {"Techno", "D:\\Music\\Techno", 634, 148}, {"Sets", "E:\\Sets", 0, 38}};
+    a.music_known = true;
 }
 LibraryView& SampleBackend::add(const char* name, const char* folder, int tracks) {
     LibraryView& v = app_.add_view(int64_t(app_.folders.size()) + 1);
@@ -109,6 +113,7 @@ void SampleBackend::fill_preview(App& a) {
     auto& p = a.setup;
     p.step = Preview::ready;
     p.folder = "D:\\Music\\House";
+    p.chosen = true;
     p.tracks = 1248;
     for (auto& t : l.tracks) {
         const std::string name = t.title + "  \xE2\x80\x93  " + t.artist;

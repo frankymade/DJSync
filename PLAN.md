@@ -17,18 +17,19 @@ Work stops at the end of every phase for review.
 src/core/       no UI, no Win32 windows; everything here is testable from the command line
   bytes         bounds-checked big/little endian reads
   serato        Markers2 and Markers_ decode/encode; unknown entries kept as raw bytes
-  tagfile       finds the Serato tags in MP3, AIFF, WAV, FLAC, M4A; later, replaces them in place
+  tagfile       finds the Serato tags, title, artist and length in MP3, AIFF, WAV, FLAC, M4A
   mpeg          first MPEG frame, Xing/Info, LAME tag and its CRC
-  rekordbox     opens master.db, reads cues; later, writes them
+  rekordbox     opens master.db, reads and writes cues
   tagwrite      byte-exact tag changes, verified before and after the swap
   library       LibraryProvider interface: SeratoProvider, RekordboxProvider
   sync          three-way comparison; pure function from three states to a list of changes
   engine        runs a sync; owns DJSync's own database: agreed cues, conflicts, history
   journal       snapshots, restore, crash recovery
   watch         tells when music or the rekordbox library changed
+  locate        finds both libraries and suggests music folders for the setup; only reads, on private copies
 src/cli/        djsync-cli: dumps, comparisons, database diff
-src/app/        Phase 3 on: window, D3D11, tray, screens
-src/ui/         Phase 3 on: theme, animation, widgets
+src/app/        screens, and the worker thread that owns the engine
+src/ui/         window, D3D11, tray, theme, text, animation, widgets
 tests/          doctest; synthetic fixtures only
 third_party/    pinned, vendored source
 ```
@@ -37,7 +38,7 @@ third_party/    pinned, vendored source
 
 | Topic | Decision | Why |
 | --- | --- | --- |
-| Writing tags | Our own writer replaces only the Serato tag bytes. TagLib reads metadata and cross-checks results in tests. | Saving through TagLib re-renders the whole tag, which can change frames we promised not to touch. |
+| Writing tags | Our own reader and writer. The writer replaces only the Serato tag bytes. | Tag libraries re-render the whole tag when they save, which can change frames we promised not to touch. |
 | Unknown marker entries | Kept as raw bytes, in order | Flips and future entry types survive. |
 | File replacement | Write a temp file beside the original, flush, verify, then `ReplaceFileW` | A crash leaves either the old file or the new one, never half of one. |
 | Database replacement | Edit a copy in one transaction, integrity check, confirm rekordbox is closed and the original is unchanged, swap | Same reason. |
@@ -61,7 +62,6 @@ third_party/    pinned, vendored source
 | --- | --- | --- |
 | SQLite3 Multiple Ciphers | 2.8.0 (SQLite 3.54.1) | Phase 0 |
 | doctest | 2.5.3 | Phase 0 |
-| TagLib (and utfcpp) | 2.3.2 (5.0.1) | Phase 1 |
 | Dear ImGui | 1.93.1 | Phase 3 |
 | FreeType | 2.15.0, only the TrueType and CFF parts | Phase 3 |
 | Inter, Sora, Lucide (fonts and icons) | 4.1, Google Fonts, 1.96.0 | Phase 3 |
@@ -122,6 +122,20 @@ Done. DJSync keeps running next to the clock when its window is closed.
 
 ### Phase 5: loops and release
 Loops, final visual pass, clean Windows 10 and 11 runs, README, Actions workflow.
+
+Done:
+
+- First start in three steps: your libraries, music folder, review. `locate` finds the libraries and suggests the folders that hold most of the tracks both programs know. A library can also be chosen by hand, there and in Settings. The libraries are looked for again when the window gets the focus, so installing or opening rekordbox in between is enough.
+- Serato's own library is only used for these suggestions. Its cues are in the music files.
+- License texts are inside the exe (Settings, Show licenses), because the exe is distributed alone.
+- `.github/workflows/build.yml` builds with the pinned toolset, runs every test, starts the app once, and attaches the exe and its SHA-256 to a release when a tag `v<version>` is pushed.
+- Tests for a music folder that disappears during a sync, a disk that fills up during the backup, an empty folder and a missing rekordbox library.
+- For tests: `DJSync --serato <library>` and `djsync-cli find [<Serato library> [<rekordbox library>]]`.
+
+Open:
+
+- Loops and memory cues stay off. No real rekordbox library with either was available, so how it stores them is not confirmed.
+- A run on Windows 11.
 
 ## Known risks
 

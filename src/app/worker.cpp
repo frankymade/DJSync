@@ -1,5 +1,7 @@
 #include "app/worker.hpp"
+#include "core/locate.hpp"
 #include "core/rbxml.hpp"
+#include "ui/fonts.hpp"
 #include <Windows.h>
 #include <algorithm>
 #include <chrono>
@@ -60,10 +62,11 @@ ConflictRow row(const TrackView& v, int slot, Program winner) {
 }
 }
 
-Worker::Worker(App& app, fs::path data, fs::path rekordbox) : app_(app), data_(std::move(data)), given_(std::move(rekordbox)) {
+Worker::Worker(App& app, fs::path data, fs::path rekordbox, fs::path serato) : app_(app), data_(std::move(data)), given_(std::move(rekordbox)), given_serato_(std::move(serato)) {
     app_.backend = this;
     load();
     start_with_ = !given_.empty() ? given_ : wide(chosen_);
+    serato_library_ = !given_serato_.empty() ? given_serato_ : wide(chosen_serato_);
     primary_ = app_.settings.primary;
     auto_ = app_.settings.auto_sync;
     app_.starts_with_windows = starts_with_windows();
@@ -143,6 +146,7 @@ void Worker::pump() {
 void Worker::look_again() {
     app_.starts_with_windows = starts_with_windows(); // Task Manager can change it too
     if (app_.started && GetTickCount64() - checked_ > 2000) for (auto& f : app_.folders) if (f->phase == Phase::ready || f->phase == Phase::done) check(f->lib.id);
+    if (app_.started && app_.folders.empty() && GetTickCount64() - checked_ > 2000) { checked_ = GetTickCount64(); find_music(); } // the user may have opened rekordbox for the first time
 }
 void Worker::start_with_windows(bool on) {
     try { set_start_with_windows(on); } catch (const std::exception& e) { app_.toast(sentence(e.what())); }
@@ -208,12 +212,51 @@ void Worker::show_programs() {
     GetEnvironmentVariableW(L"ProgramFiles", files, MAX_PATH);
     GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
     const bool serato = fs::exists(fs::path(files) / "Serato" / "Serato DJ Pro" / "Serato DJ Pro.exe", e) || fs::exists(fs::path(local) / "Serato" / "Library", e) || process_running(serato_exe);
-    const std::string rb = fs::exists(engine_->rekordbox_db(), e) ? utf8(engine_->rekordbox_db()) : "";
-    tell([this, serato, rb] { app_.programs = {serato, rb, chosen_}; });
+    auto there = [&](const fs::path& p) { return !p.empty() && fs::exists(p, e) ? utf8(p) : std::string(); };
+    if (!own_rekordbox_ && there(engine_->rekordbox_db()).empty()) engine_->set_rekordbox(RekordboxProvider::find_database());
+    if (given_serato_.empty() && there(serato_library_).empty()) serato_library_ = find_serato_library();
+    tell([this, serato, s = there(serato_library_), rb = there(engine_->rekordbox_db())] {
+        auto& p = app_.programs;
+        p.serato_installed = serato;
+        if (p.serato.file != s) p.serato = {s};
+        if (p.rekordbox.file != rb) p.rekordbox = {rb};
+        p.serato.chosen = !chosen_serato_.empty() && chosen_serato_ == s;
+        p.rekordbox.chosen = !chosen_.empty();
+    });
+}
+void Worker::look_for_music() {
+    show_programs();
+    std::vector<std::string> tracks[2];
+    for (const Program p : {Program::serato, Program::rekordbox}) {
+        const bool s = p == Program::serato;
+        const fs::path file = s ? serato_library_ : engine_->rekordbox_db();
+        std::error_code e;
+        if (file.empty() || !fs::exists(file, e)) continue;
+        ProgramLibrary l{utf8(file)};
+        try {
+            RekordboxProvider r(file, data_ / "scratch");
+            tracks[int(p)] = s ? serato_track_paths(file, data_ / "scratch") : r.track_paths();
+            l.tracks = int(tracks[int(p)].size());
+            if (!s) l.limit = r.read_only();
+        } catch (const std::exception& x) { l.problem = s ? std::string("it could not be read, but you can go on without it: ") + x.what() : std::string("it could not be read: ") + x.what(); }
+        tell([this, p, l] { auto& now = p == Program::serato ? app_.programs.serato : app_.programs.rekordbox; const bool chosen = now.chosen; if (now.file == l.file) { now = l; now.chosen = chosen; } });
+    }
+    std::vector<MusicFolder> v;
+    for (auto& h : suggest_folders(tracks[0], tracks[1], size_t(ui::size::hints) * 2)) {
+        try { engine_->check_new_folder(h.folder); } catch (const std::exception&) { continue; } // added already
+        if (v.size() < size_t(ui::size::hints)) v.push_back({folder_name(h.folder), utf8(h.folder), h.serato, h.rekordbox});
+    }
+    tell([this, v] { app_.music = v; app_.music_known = true; });
+}
+void Worker::find_music() {
+    if (!app_.started) return;
+    { std::lock_guard g(lock_); std::erase_if(jobs_, [](auto& j) { return j.kind == Kind::look; }); }
+    add({Kind::look, 0, nullptr, [this](const Job&) { if (engine_) look_for_music(); }});
 }
 void Worker::start() {
     try {
-        engine_ = std::make_unique<Engine>(data_, start_with_.empty() ? RekordboxProvider::find_database() : start_with_);
+        own_rekordbox_ = !start_with_.empty();
+        engine_ = std::make_unique<Engine>(data_, own_rekordbox_ ? start_with_ : RekordboxProvider::find_database());
     } catch (const std::exception& e) {
         tell([this, s = sentence(e.what())] { app_.started = true; app_.fatal = s; });
         return;
@@ -235,6 +278,7 @@ void Worker::start() {
         app_.started = true;
         app_.note = repairs;
         for (int64_t id : ids) { due_.insert(id); check(id); } // also what changed while DJSync was closed
+        if (ids.empty()) find_music();
     });
 }
 
@@ -440,6 +484,7 @@ void Worker::preview(const std::string& folder) {
     add({Kind::preview, 0, nullptr, [this, folder](const Job& j) {
         Preview p;
         p.folder = folder;
+        p.chosen = true;
         try {
             engine_->check_new_folder(wide(folder));
             SyncOptions o = options(j);
@@ -565,28 +610,29 @@ void Worker::export_missing(int64_t folder) {
     });
 }
 
-void Worker::pick_folder() { ui::shell.later.push_back([this] { if (const fs::path p = ui::pick_folder(L"Choose your music folder"); !p.empty()) app_.setup.folder = utf8(p); }); }
-void Worker::pick_rekordbox() {
-    ui::shell.later.push_back([this] {
-        const fs::path p = ui::pick_file(L"Choose the rekordbox library", L"rekordbox library", L"master.db");
+void Worker::pick_folder() { ui::shell.later.push_back([this] { if (const fs::path p = ui::pick_folder(L"Choose your music folder"); !p.empty()) { app_.setup.folder = app_.setup.own = utf8(p); app_.setup.chosen = true; } }); }
+void Worker::pick_library(Program which) {
+    ui::shell.later.push_back([this, which] {
+        const bool s = which == Program::serato;
+        const fs::path p = s ? ui::pick_file(L"Choose the Serato library", L"Serato library", L"master.sqlite;database V2") : ui::pick_file(L"Choose the rekordbox library", L"rekordbox library", L"master.db");
         if (p.empty()) return;
-        add({Kind::quick, 0, nullptr, [this, p](const Job&) {
-            try { RekordboxProvider(p, data_ / "scratch").read({}); } catch (const std::exception&) { throw std::runtime_error("this is not a rekordbox library that DJSync can read. The old choice was kept"); }
-            engine_->set_rekordbox(p);
-            watch_folders();
-            tell([this, p] { chosen_ = utf8(p); settings_changed(); for (auto& f : app_.folders) check(f->lib.id); });
-            show_programs();
+        add({Kind::quick, 0, nullptr, [this, p, s](const Job&) {
+            try { if (s) serato_track_paths(p, data_ / "scratch"); else RekordboxProvider(p, data_ / "scratch").track_paths(); }
+            catch (const std::exception&) { throw std::runtime_error(s ? "this is not a Serato library that DJSync can read. Nothing was changed" : "this is not a rekordbox library that DJSync can read. Nothing was changed"); }
+            if (s) serato_library_ = p;
+            else { engine_->set_rekordbox(p); own_rekordbox_ = true; watch_folders(); }
+            tell([this, p, s] { app_.drop_toast(); (s ? chosen_serato_ : chosen_) = utf8(p); settings_changed(); if (!s) for (auto& f : app_.folders) check(f->lib.id); find_music(); });
         }});
     });
 }
-void Worker::forget_rekordbox() {
-    chosen_.clear();
+void Worker::forget_library(Program which) {
+    const bool s = which == Program::serato;
+    (s ? chosen_serato_ : chosen_).clear();
     settings_changed();
-    add({Kind::quick, 0, nullptr, [this](const Job&) {
-        engine_->set_rekordbox(!given_.empty() ? given_ : RekordboxProvider::find_database());
-        watch_folders();
-        show_programs();
-        tell([this] { for (auto& f : app_.folders) check(f->lib.id); });
+    add({Kind::quick, 0, nullptr, [this, s](const Job&) {
+        if (s) serato_library_ = !given_serato_.empty() ? given_serato_ : find_serato_library();
+        else { engine_->set_rekordbox(!given_.empty() ? given_ : RekordboxProvider::find_database()); own_rekordbox_ = !given_.empty(); watch_folders(); }
+        tell([this, s] { if (!s) for (auto& f : app_.folders) check(f->lib.id); find_music(); });
     }});
 }
 void Worker::open_folder(int64_t folder) { if (auto* f = app_.find(folder)) ui::shell.later.push_back([p = wide(f->lib.folder)] { ui::show_in_explorer(p); }); }
@@ -597,10 +643,25 @@ void Worker::open_backups() {
         tell([p = data_ / "snapshots"] { ui::shell.later.push_back([p] { ui::show_in_explorer(p); }); });
     }});
 }
+void Worker::open_licenses() {
+    add({Kind::quick, 0, nullptr, [this](const Job&) {
+        fs::create_directories(data_);
+        const fs::path p = data_ / "Licenses.txt";
+        {
+            std::ofstream out(p, std::ios::binary);
+            for (int id : {text_license, text_third_party}) {
+                HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+                if (HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr) out.write(static_cast<const char*>(LockResource(g)), SizeofResource(nullptr, r)) << "\n\n";
+            }
+            if (!out) throw_file_error("write", p, ERROR_WRITE_FAULT);
+        }
+        tell([p] { ui::shell.later.push_back([p] { ui::open_text(p); }); });
+    }});
+}
 
 std::string Worker::saved() const {
     const auto& s = app_.settings;
-    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nrekordbox=" + chosen_;
+    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nrekordbox=" + chosen_ + "\nserato=" + chosen_serato_;
     return o + "\nwindow=" + std::to_string(place.x) + " " + std::to_string(place.y) + " " + std::to_string(place.w) + " " + std::to_string(place.h) + " " + std::to_string(int(place.maximized)) + "\n";
 }
 void Worker::load() {
@@ -617,6 +678,7 @@ void Worker::load() {
         else if (k == "keep_in_tray") app_.settings.keep_in_tray = n != 0;
         else if (k == "knows_tray") app_.settings.knows_tray = n != 0;
         else if (k == "rekordbox") chosen_ = v;
+        else if (k == "serato") chosen_serato_ = v;
         else if (k == "window") { int m = 0; if (sscanf_s(v.c_str(), "%d %d %d %d %d", &place.x, &place.y, &place.w, &place.h, &m) == 5) place.maximized = m != 0; else place = {}; }
     }
 }

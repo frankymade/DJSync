@@ -33,43 +33,86 @@ const char* name_of(Program p) { return p == Program::serato ? "Serato" : "rekor
 bool busy(const LibraryView& v) { return v.phase == Phase::syncing || v.phase == Phase::loading; }
 }
 
-// The idea of the app in one picture: cues go from one program to the other.
-void App::hello(ImRect r) {
+// A path that keeps its end when there is no room for all of it: the start is the part people know.
+static std::string short_path(const std::string& p, float room) {
+    if (width(fonts.regular, type::body, p) <= room || p.size() < 4) return p;
+    for (size_t cut = p.find('\\', 3); cut != p.npos; cut = p.find('\\', cut + 1))
+        if (std::string s = p.substr(0, 3) + "\xE2\x80\xA6" + p.substr(cut); width(fonts.regular, type::body, s) <= room) return s;
+    return p;
+}
+
+// The first screen: the idea of the app in one picture, and the two libraries it works with, already found.
+void App::start(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();
-    const float cx = ImFloor(r.GetCenter().x), w = ImMin(px(size::hello_w), r.GetWidth() - px(size::page) * 2), line = px(size::line), gap = px(size::pad);
-    const char* title = "Keep your cues in both programs";
-    const std::string body = "Choose a music folder. DJSync shows you what it would change before it writes anything.";
-    const float bh = paragraph_height(fonts.regular, type::body, body, w);
-    float y = ImFloor(r.GetCenter().y - (px(size::hello_h) + gap * 3 + line + bh + px(size::control)) / 2);
-    const float x0 = cx - w / 2, y0 = y + px(size::hello_h) / 4, y1 = y + px(size::hello_h) * 3 / 4, rail = line_px(size::rail_h), mw = px(size::cue_w), mh = px(size::cue_h);
-    const float label = px(size::pad_label_w), rx = x0 + label, rw = w - label;
-    text(d, fonts.regular, type::body, x0, y0, color::muted, "Serato");
-    text(d, fonts.regular, type::body, x0, y1, color::muted, "rekordbox");
+    const float w = ImMin(px(size::start_w), r.GetWidth() - px(size::page) * 2), gap = px(size::page), k = px(size::control), rh = px(size::setting_row);
+    const float x0 = ImFloor(r.GetCenter().x - w / 2), x1 = x0 + w, pw = ImMin(px(size::hello_w), w), px0 = ImFloor(r.GetCenter().x - pw / 2);
+    const std::string title = "Keep your cues in both programs", body = "DJSync copies hot cues between Serato and rekordbox. Everything stays on this PC.";
+    const auto &s = programs.serato, &rb = programs.rekordbox;
+    const std::string says[2] = {!s.problem.empty() ? sentence(s.problem) : !s.file.empty() ? "" : programs.serato_installed ? "Its library was not found, but you can go on without it." : "Not found. You can go on: Serato keeps cues in the music files.",
+        !rb.problem.empty() ? sentence(rb.problem) : rb.file.empty() ? "Not found. Open rekordbox once and close it, or choose its master.db." : rb.limit.empty() ? "" : "DJSync can only read it: " + rb.limit + "."};
+    // A row grows with what it has to say.
+    const float pad = px(size::page), tx = x0 + pad + px(size::wide);
+    float bw[2], room[2], extra[2], rows = 0;
+    for (int p : {0, 1}) {
+        bw[p] = button_width((p ? rb : s).file.empty() ? "Choose file" : "Change");
+        room[p] = x1 - pad - bw[p] - pad - tx;
+        extra[p] = says[p].empty() ? 0 : ImMax(0.0f, paragraph_height(fonts.regular, type::body, says[p], room[p]) - px(size::line));
+        rows += rh + extra[p];
+    }
+    const float bh = paragraph_height(fonts.regular, type::body, body, w), title_h = px(size::wide);
+    float y = ImFloor(r.GetCenter().y - (px(size::hello_h) + gap + title_h + bh + gap + rows + gap + k) / 2);
+
+    // Cues go from one program to the other.
+    const float y0 = y + px(size::hello_h) / 4, y1 = y + px(size::hello_h) * 3 / 4, rail = line_px(size::rail_h), mw = px(size::cue_w), mh = px(size::cue_h);
+    const float label = px(size::pad_label_w), rx = px0 + label, rw = pw - label;
+    text(d, fonts.regular, type::body, px0, y0, color::muted, "Serato");
+    text(d, fonts.regular, type::body, px0, y1, color::muted, "rekordbox");
     for (float ry : {y0, y1}) d->AddRectFilled({rx, ImFloor(ry - rail / 2)}, {rx + rw, ImFloor(ry - rail / 2) + rail}, color::rail, rail / 2);
     const ImGuiID id = ImGui::GetID("hello");
     for (int i = 0; i < IM_ARRAYSIZE(color::hello); i++) {
         const float x = ImFloor(rx + (rw - mw) * size::hello_at[i]);
-        const float k = anim::enter(id + ImGuiID(i), time::travel + time::stagger * 3 * float(i)), my = ImFloor(ImLerp(y0, y1, reduced_motion ? 1.0f : k) + 0.5f);
+        const float t = anim::enter(id + ImGuiID(i), time::travel + time::stagger * 3 * float(i)), my = ImFloor(ImLerp(y0, y1, reduced_motion ? 1.0f : t) + 0.5f);
         d->AddRectFilled({x, y0 - mh / 2}, {x + mw, y0 + mh / 2}, color::hello[i], px(radius::pill));
         d->AddRectFilled({x, my - mh / 2}, {x + mw, my + mh / 2}, color::hello[i], px(radius::pill));
     }
     y += px(size::hello_h) + gap;
-    text(d, fonts.semibold, type::strong, cx - width(fonts.semibold, type::strong, title) / 2, y + line / 2, color::text, title);
-    y = paragraph(d, fonts.regular, type::body, x0, y + line + px(size::half), color::muted, body, w, true) + gap + px(size::half);
-    const float bw = button_width("Add library", icon::plus);
-    if (button("first", {ImFloor(cx - bw / 2), y, ImFloor(cx - bw / 2) + bw, y + px(size::control)}, "Add library", icon::plus, Look::primary)) go(Page::setup, !by_keyboard());
+    text(d, fonts.display, type::title, ImFloor(r.GetCenter().x - width(fonts.display, type::title, title) / 2), y + ImFloor(title_h / 2) - px(size::half), color::text, title);
+    y = paragraph(d, fonts.regular, type::body, x0, y + title_h, color::muted, body, w, true) + gap;
+
+    // The two libraries.
+    d->AddRectFilled({x0, y}, {x1, y + rows}, color::surface, px(radius::panel));
+    auto row = [&](Program p, const ProgramLibrary& l, const char* name, bool warn) {
+        const int n = int(p);
+        const bool found = !l.file.empty() && l.problem.empty();
+        const float cy = ImFloor(y + (rh + extra[n]) / 2), up = ImFloor(y + rh / 2) - px(size::pair);
+        ImGui::PushID(n);
+        icon_at(d, found && !warn ? icon::check : warn ? icon::warning : icon::folder, x0 + pad + px(size::icon) / 2, cy, warn ? color::accent : found ? color::text : color::dim);
+        const float e = text(d, fonts.medium, type::body, tx, up, color::text, name);
+        if (found && l.tracks >= 0) digits(d, fonts.regular, type::body, e + px(size::step), up, fade(color::muted, anim::enter(ImGui::GetID("tracks"), time::enter)), plural(l.tracks, "track", "tracks"));
+        if (says[n].empty()) text(d, fonts.regular, type::body, tx, up + px(size::line), color::muted, short_path(l.file, room[n]), room[n]);
+        else paragraph(d, fonts.regular, type::body, tx, up + px(size::line) / 2, color::muted, says[n], room[n]);
+        if (button("choose", {x1 - pad - bw[n], cy - k / 2, x1 - pad, cy + k / 2}, l.file.empty() ? "Choose file" : "Change", nullptr, p == Program::rekordbox && !found ? Look::primary : Look::quiet)) backend->pick_library(p);
+        ImGui::PopID();
+        y += rh + extra[n];
+    };
+    row(Program::serato, s, "Serato DJ Pro", false);
+    divider(x0 + pad, x1 - pad, y);
+    row(Program::rekordbox, rb, "rekordbox", !says[1].empty());
+    y += gap;
+    const float cw = button_width("Continue", icon::right);
+    if (button("first", {ImFloor(r.GetCenter().x - cw / 2), y, ImFloor(r.GetCenter().x - cw / 2) + cw, y + k}, "Continue", icon::right, Look::primary, !rb.file.empty() && rb.problem.empty())) go(Page::setup, !by_keyboard());
 }
 
 void App::libraries(ImRect area) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     if (!started) return; // the first answer takes a moment; nothing flashes up before it
-    if (folders.empty()) { hello(area); return; }
+    if (folders.empty()) { start(area); return; }
     const ImRect c = column(area);
     const int cues = waiting_cues();
     int ready = 0;
     for (auto& f : folders) ready += !busy(*f) && f->counts().cues > 0;
     std::string sub = plural(int(folders.size()), "music folder", "music folders");
-    if (programs.rekordbox.empty()) sub = "rekordbox was not found. Choose its library in Settings.";
+    if (programs.rekordbox.file.empty()) sub = "rekordbox was not found. Choose its library in Settings.";
     Header h = header(c, "Libraries", sub, px(size::sync_w) * 2 + px(size::page));
     if (ready > 1 && from_right(h, "all", ("Sync all " + number(cues) + " cues").c_str(), icon::sync, Look::primary)) sync_all();
     if (from_right(h, "add", "Add library", icon::plus, Look::quiet)) go(Page::setup, !by_keyboard());
@@ -166,7 +209,8 @@ void App::setup_page(ImRect area) {
     }
     ImRect t = c;
     t.Min.x += shift;
-    header(t, "Add library", setup.step == Preview::form ? "Nothing is written until you have seen what will change." : setup.folder, px(size::page));
+    static const char* titles[] = {"Choose your music folder", "Checking your music", "This is what will change", "Choose your music folder"};
+    header(t, titles[setup.step], setup.step == Preview::form ? "Folders inside it are included. Nothing is written until you have seen what will change." : setup.folder, px(size::page));
     const ImRect body(c.Min.x, area.Min.y + px(size::header), c.Max.x, area.Max.y);
     const ImGuiID step = ImGui::GetID(int(setup.step));
     const float in = anim::enter(step, time::page);
@@ -188,35 +232,63 @@ void App::setup_page(ImRect area) {
 
 void App::setup_form(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();
-    const float h = px(size::setting_row), k = px(size::control);
+    if (programs.rekordbox.file.empty()) { message(r, icon::warning, "rekordbox was not found", "Open rekordbox once and close it, or choose its library file (master.db).", "Choose library file", [this] { backend->pick_library(Program::rekordbox); }); return; }
+    const float k = px(size::control), rh = px(size::change_row), pad = px(size::pad);
     float y = r.Min.y;
-    // One question per line: what it is on the left, the answer on the right.
-    auto line = [&](const char* title, const std::string& text_, bool ok, bool warn, float keep) {
-        const float cy = ImFloor(y + h / 2);
-        icon_at(d, ok ? icon::check : warn ? icon::warning : icon::folder, r.Min.x + px(size::icon) / 2, cy, ok ? color::text : warn ? color::accent : color::dim);
-        const float x = r.Min.x + px(size::wide), room = r.Max.x - x - keep - px(size::page);
+    // DJSync picks the best folder; the user only has to agree.
+    if (!setup.chosen) setup.folder = music.empty() ? "" : music[0].folder;
+    std::vector<MusicFolder> list = music;
+    const std::string& own = setup.own;
+    if (!own.empty() && std::none_of(music.begin(), music.end(), [&](auto& m) { return m.folder == own; })) {
+        const size_t cut = own.find_last_of('\\');
+        list.insert(list.begin(), {cut == own.npos || cut + 1 == own.size() ? own : own.substr(cut + 1), own, -1, -1});
+        if (list.size() > size_t(size::hints)) list.pop_back();
+    }
+    divider(r.Min.x, r.Max.x, y);
+    for (size_t i = 0; i < list.size(); i++) {
+        const auto& m = list[i];
+        ImGui::PushID(m.folder.c_str());
+        const float in = anim::enter(ImGui::GetID("in"), time::enter + time::stagger * float(i)), cy = ImFloor(y + rh / 2);
+        Group g = group();
+        const Hit h = hit("folder", {r.Min.x - pad, y, r.Max.x + pad, y + rh - line_px(size::hairline)});
+        const float on = anim::to(h.id ^ 0x3u, m.folder == setup.folder ? 1.0f : 0.0f, time::change);
+        d->AddRectFilled(h.r.Min, h.r.Max, fade(color::row_hover, h.hover), px(radius::small));
+        const float o = px(size::radio) / 2, cx = r.Min.x + o;
+        d->AddCircleFilled({cx, cy}, o, mix(mix(color::fill, color::line_hover, h.hover), color::text, on));
+        d->AddCircleFilled({cx, cy}, px(size::radio_dot) / 2, fade(color::on_light, on));
+        const float x = r.Min.x + px(size::wide);
+        const std::string has = m.serato < 0 ? "" : m.rekordbox && m.serato ? number(m.serato) + " in Serato, " + number(m.rekordbox) + " in rekordbox" : m.serato ? number(m.serato) + " in Serato" : number(m.rekordbox) + " in rekordbox";
+        if (!has.empty()) digits(d, fonts.regular, type::body, r.Max.x, cy, color::muted, has, 1);
+        const float room = r.Max.x - (has.empty() ? 0 : digits_width(fonts.regular, type::body, has) + px(size::page)) - x;
+        text(d, fonts.medium, type::body, x, cy - px(size::pair), color::text, m.name, room);
+        text(d, fonts.regular, type::body, x, cy + px(size::pair), color::muted, short_path(m.folder, room), room);
+        focus_ring(d, h, radius::small);
+        divider(r.Min.x, r.Max.x, y + rh - line_px(size::hairline));
+        end(g, in);
+        ImGui::PopID();
+        if (h.clicked) { setup.folder = m.folder; setup.chosen = true; }
+        y += rh;
+    }
+    auto line = [&](const char* title, const char* says, const char* glyph, float keep) {
+        const float cy = ImFloor(y + rh / 2), x = r.Min.x + px(size::wide), room = r.Max.x - x - keep - px(size::page);
+        if (glyph) icon_at(d, glyph, r.Min.x + px(size::radio) / 2, cy, color::muted);
         text(d, fonts.medium, type::body, x, cy - px(size::pair), color::text, title, room);
-        text(d, fonts.regular, type::body, x, cy + px(size::pair), color::muted, text_, room);
-        divider(r.Min.x, r.Max.x, y + h - line_px(size::hairline));
-        y += h;
+        text(d, fonts.regular, type::body, x, cy + px(size::pair), color::muted, says, room);
+        divider(r.Min.x, r.Max.x, y + rh - line_px(size::hairline));
+        y += rh;
         return cy;
     };
-    auto right = [&](float cy, const char* id, const char* label, Look look) { const float w = button_width(label); return button(id, {r.Max.x - w, cy - k / 2, r.Max.x, cy + k / 2}, label, nullptr, look); };
-    divider(r.Min.x, r.Max.x, y);
-    line("Serato DJ Pro", programs.serato ? "Found on this PC" : "Not found on this PC. Its cues are in your music files, so you can go on.", programs.serato, false, 0);
-    const bool rb = !programs.rekordbox.empty();
-    float cy = line("rekordbox", rb ? programs.rekordbox : "Not found. Open rekordbox once and close it again, or choose its library file (master.db).", rb, !rb, button_width("Choose library file"));
-    if (right(cy, "rb", rb ? "Change" : "Choose library file", Look::quiet)) backend->pick_rekordbox();
     const bool have = !setup.folder.empty();
-    cy = line("Music folder", have ? setup.folder : "Folders inside it are included.", have, false, button_width("Choose folder"));
-    if (right(cy, "folder", have ? "Change" : "Choose folder", have ? Look::quiet : Look::primary)) backend->pick_folder();
+    const float fw = button_width("Choose folder");
+    float cy = line(list.empty() ? "Music folder" : "Another folder", list.empty() && !music_known ? "Looking in your libraries\xE2\x80\xA6" : "Choose any folder with your music in it.", icon::folder, fw);
+    if (button("pick", {r.Max.x - fw, cy - k / 2, r.Max.x, cy + k / 2}, "Choose folder", nullptr, have || !music_known ? Look::quiet : Look::primary)) backend->pick_folder();
     const Segment s[] = {{"Serato", -1, false}, {"rekordbox", -1, false}};
     const float sw = segments_width(s, 2);
-    cy = line("If the two differ, keep the cue from", "Only for pads where both programs have a cue. You can choose per cue later.", true, false, sw);
+    cy = line("If the two differ, keep the cue from", "Only for pads where both programs have a cue. You can choose per cue later.", icon::sync, sw);
     if (const int i = segments("primary", {r.Max.x - sw, cy - k / 2}, s, 2, int(settings.primary)); i >= 0) { settings.primary = Program(i); backend->settings_changed(); }
     const float w = button_width("Check folder", icon::right), fy = y + px(size::page);
-    if (button("check", {r.Max.x - w, fy, r.Max.x, fy + k}, "Check folder", icon::right, Look::primary, have && rb)) backend->preview(setup.folder);
-    text(d, fonts.regular, type::body, r.Min.x, fy + k / 2, color::muted, "DJSync only reads for now.", r.GetWidth() - w - px(size::page));
+    if (button("check", {r.Max.x - w, fy, r.Max.x, fy + k}, "Check folder", icon::right, Look::primary, have)) backend->preview(setup.folder);
+    text(d, fonts.regular, type::body, r.Min.x, fy + k / 2, color::muted, "DJSync only reads for now.", r.GetWidth() - w - px(size::page) * 3);
 }
 
 void App::setup_result(ImRect r) {
@@ -398,7 +470,7 @@ void App::settings_page(ImRect area) {
     const ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
     const float rh = px(size::setting_row), sh = px(size::section), k = px(size::control);
     ImGui::PushClipRect(v.Min, v.Max, true);
-    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 9 + px(size::page), rh);
+    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 10 + px(size::page), rh);
     float at = 0;
     auto head = [&](const char* name) { section(c, v.Min.y + at - off, name); at += sh; divider(c.Min.x, c.Max.x, v.Min.y + at - off - line_px(size::hairline)); };
     auto row = [&](const char* title, const std::string& s, float keep) {
@@ -419,11 +491,16 @@ void App::settings_page(ImRect area) {
     cy = row("Automatic sync", "Syncs a few seconds after you change cues, while DJSync is open or next to the clock.", px(size::toggle_w));
     if (toggle("auto", {c.Max.x, cy}, settings.auto_sync)) { settings.auto_sync = !settings.auto_sync; backend->settings_changed(); }
     keep_in_view();
-    const float cw = button_width("Change"), aw = programs.chosen.empty() ? 0 : button_width("Use default") + px(size::gap);
-    cy = row("rekordbox library", programs.rekordbox.empty() ? "Not found. Choose its library file (master.db)." : programs.rekordbox, cw + aw);
-    if (aw > 0 && button("default", {c.Max.x - cw - aw, cy - k / 2, c.Max.x - cw - px(size::gap), cy + k / 2}, "Use default", nullptr, Look::plain)) backend->forget_rekordbox();
-    if (button("rb", {c.Max.x - cw, cy - k / 2, c.Max.x, cy + k / 2}, "Change", nullptr, Look::quiet)) backend->pick_rekordbox();
-    keep_in_view();
+    for (const Program p : {Program::serato, Program::rekordbox}) {
+        const ProgramLibrary& l = p == Program::serato ? programs.serato : programs.rekordbox;
+        const float cw = button_width("Change"), aw = l.chosen ? button_width("Use default") + px(size::gap) : 0;
+        ImGui::PushID(int(p));
+        cy = row(p == Program::serato ? "Serato library" : "rekordbox library", !l.file.empty() ? short_path(l.file, c.GetWidth() - cw - aw - px(size::page)) : p == Program::serato ? "Not found. DJSync only uses it to suggest folders." : "Not found. Choose its library file (master.db).", cw + aw);
+        if (aw > 0 && button("default", {c.Max.x - cw - aw, cy - k / 2, c.Max.x - cw - px(size::gap), cy + k / 2}, "Use default", nullptr, Look::plain)) backend->forget_library(p);
+        if (button("change", {c.Max.x - cw, cy - k / 2, c.Max.x, cy + k / 2}, "Change", nullptr, Look::quiet)) backend->pick_library(p);
+        keep_in_view();
+        ImGui::PopID();
+    }
     cy = row("Backups", "Before every sync, DJSync saves the old cues of each file and a copy of the rekordbox library.", button_width("Show backups"));
     if (const float w = button_width("Show backups"); button("backups", {c.Max.x - w, cy - k / 2, c.Max.x, cy + k / 2}, "Show backups", nullptr, Look::quiet)) backend->open_backups();
     keep_in_view();
@@ -445,7 +522,9 @@ void App::settings_page(ImRect area) {
     keep_in_view();
 
     head("About");
-    row("DJSync " DJSYNC_VERSION, "Everything stays on this PC. Not made by or connected to Serato or AlphaTheta.", 0);
+    cy = row("DJSync " DJSYNC_VERSION, "Everything stays on this PC. Not made by or connected to Serato or AlphaTheta.", button_width("Show licenses"));
+    if (const float w = button_width("Show licenses"); button("licenses", {c.Max.x - w, cy - k / 2, c.Max.x, cy + k / 2}, "Show licenses", nullptr, Look::quiet)) backend->open_licenses();
+    keep_in_view();
     scroll_settings_.draw();
     ImGui::PopClipRect();
 }

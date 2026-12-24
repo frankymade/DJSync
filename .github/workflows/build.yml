@@ -1,0 +1,90 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the pinned toolset
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $found = (Get-ChildItem "$vs\VC\Tools\MSVC" -Directory).Name
+          "Found MSVC $($found -join ', ')"
+          if (-not ($found -like '14.52.*')) { Write-Error 'MSVC 14.52 is not on this runner image. Update the pin in CMakePresets.json together with PLAN.md.'; exit 1 }
+
+      - name: Check that the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(DJSync VERSION ([\d.]+)').Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne "v$version") { Write-Error "The tag is $env:GITHUB_REF_NAME but CMakeLists.txt says $version."; exit 1 }
+
+      - name: Configure
+        run: cmake --preset x64
+
+      - name: Build
+        run: cmake --build --preset release --parallel
+
+      - name: Test
+        run: ctest --preset release -j 4
+
+      - name: Check the icons
+        run: out/x64/Release/djsync-shots.exe --check
+
+      - name: Start and close the app
+        run: |
+          $data = "$env:RUNNER_TEMP\djsync"
+          $p = Start-Process out/x64/Release/DJSync.exe "--data `"$data`" --startup-root Software\DJSyncTest" -PassThru
+          $null = $p.Handle
+          for ($i = 0; $i -lt 100 -and -not $p.MainWindowHandle; $i++) { Start-Sleep -Milliseconds 100; $p.Refresh() }
+          if ($p.HasExited -or -not $p.MainWindowHandle) { Write-Error 'DJSync did not open its window.'; exit 1 }
+          Start-Sleep 3
+          $p.Refresh()
+          if ($p.HasExited) { Write-Error "DJSync ended by itself with code $($p.ExitCode)."; exit 1 }
+          "Window: $($p.MainWindowTitle), $([int]($p.WorkingSet64 / 1MB)) MB, Windows $([Environment]::OSVersion.Version)"
+          Stop-Process $p
+
+      - name: Collect the exe and its SHA-256
+        run: |
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item out/x64/Release/DJSync.exe release
+          $hash = (Get-FileHash release/DJSync.exe -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/release/DJSync.exe.sha256", "$hash  DJSync.exe`n")
+          "SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DJSync
+          path: release/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: DJSync
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check DJSync.exe.sha256
+          gh release create "$GITHUB_REF_NAME" DJSync.exe DJSync.exe.sha256 --repo "$GITHUB_REPOSITORY" --title "DJSync $GITHUB_REF_NAME" --generate-notes

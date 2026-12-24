@@ -39,7 +39,7 @@ void App::go(Page p, bool animate) {
     page_ = p;
     entered_ = animate ? anim::now() : -1;
     focus_page_ = true;
-    if (p == Page::setup) { setup = {}; setup_list_ = 0; }
+    if (p == Page::setup) { setup = {}; setup_list_ = 0; backend->find_music(); }
     if (last_ == Page::setup && setup.step == Preview::reading) backend->stop_preview();
 }
 void App::open(int64_t folder, bool animate) { open_ = folder; go(Page::library, animate); }
@@ -74,11 +74,23 @@ void App::title_bar(ImRect r) {
     d->AddRectFilled({x, cy - off - bh / 2}, {x + bw, cy - off + bh / 2}, ink, px(radius::pill));
     d->AddRectFilled({x + bw + off, cy + off - bh / 2}, {x + bw * 2 + off, cy + off + bh / 2}, ink, px(radius::pill));
     float nx = text(d, fonts.display, type::brand, x + px(size::brand_x), cy, ink, "DJSync") + px(size::page);
+    // Before there is anything to go to, this place says how far the setup is.
+    const bool steps = started && fatal.empty() && first_time() && (page_ == Page::libraries || page_ == Page::setup);
+    if (steps) {
+        const char* names[] = {"Your libraries", "Music folder", "Review"};
+        const int at = page_ == Page::libraries ? 0 : setup.step == Preview::form ? 1 : 2;
+        for (int i = 0; i < IM_ARRAYSIZE(names); i++) {
+            const float now = anim::to(ImGui::GetID(names[i]), i == at ? 1.0f : 0.0f, time::change), done = anim::to(ImGui::GetID(names[i]) ^ 0x1u, i < at ? 1.0f : 0.0f, time::change);
+            const ImU32 c = mix(mix(color::dim, color::muted, done), color::text, now);
+            const float e = digits(d, fonts.medium, type::body, nx + px(size::nav_pad), cy, c, number(i + 1));
+            nx = text(d, fonts.medium, type::body, e + px(size::badge_gap), cy, c, names[i]) + px(size::nav_pad);
+        }
+    }
     struct Item { const char* name; Page page; };
     const Item items[] = {{"Libraries", Page::libraries}, {"Conflicts", Page::conflicts}, {"History", Page::history}, {"Settings", Page::settings}};
     const int open = int(std::count_if(conflicts.begin(), conflicts.end(), [](auto& c) { return c.kind == ConflictRow::open; }));
     const Page here = page_ == Page::library || page_ == Page::setup ? Page::libraries : page_;
-    for (auto& [name, page] : items) {
+    if (!steps) for (auto& [name, page] : items) {
         const std::string count = page == Page::conflicts && open ? number(open) : "";
         const float w = ImCeil(width(fonts.medium, type::body, name)) + px(size::nav_pad) * 2 + (count.empty() ? 0 : digits_width(fonts.medium, type::body, count) + px(size::badge_gap));
         const ImRect b(nx, cy - px(size::nav_h) / 2, nx + w, cy + px(size::nav_h) / 2);
@@ -245,6 +257,8 @@ void App::frame() {
     dialog(body);
     toasts(body);
     overlay();
+    // Tab counts on from the control in focus. If there is none (Escape, or it went away with its screen), start at the first.
+    if (ImGuiContext& c = *GImGui; !c.NavIdIsAlive && !c.NavMoveSubmitted) c.NavCursorVisible = false;
 }
 
 } // namespace app

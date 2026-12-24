@@ -1,0 +1,98 @@
+# DJSync
+
+DJSync keeps your hot cues the same in Serato DJ Pro and rekordbox, in both directions, on Windows. Set a cue in one program and it shows up in the other, with its position, name and color.
+
+![A music folder in DJSync. Each track shows its Serato cues above its rekordbox cues.](docs/images/library.png)
+
+- One exe. No installer and no admin rights.
+- Everything stays on your PC. DJSync makes no network connection of any kind.
+- It shows every change before the first sync, and it makes a backup before each one.
+
+DJSync is not affiliated with Serato or AlphaTheta.
+
+## Install
+
+1. Download `DJSync.exe` from [Releases](https://github.com/frankymade/DJSync/releases). If there is no release yet, [build it](#build).
+2. Put it in any folder and open it. It is not signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
+3. To check the download first, compare it with the `.sha256` file next to it:
+
+   ```powershell
+   Get-FileHash DJSync.exe
+   ```
+
+To remove DJSync, turn off **Start with Windows** in Settings, delete the exe, and delete `%LOCALAPPDATA%\DJSync`. That folder also holds your backups.
+
+## First start
+
+DJSync finds both libraries and suggests your music folder. If it finds nothing, you can choose the files yourself.
+
+| 1. Your libraries | 2. Music folder | 3. Review |
+| --- | --- | --- |
+| ![Both libraries found](docs/images/setup-libraries.png) | ![Suggested music folders](docs/images/setup-folder.png) | ![What will change](docs/images/setup-review.png) |
+
+After that:
+
+- **Sync** writes the missing cues to each side. Close rekordbox first. If it is open, its cues wait and are written when you close it.
+- **Automatic sync** (in Settings) does this a few seconds after you change a cue.
+- Close the window and DJSync stays next to the clock.
+- If Serato is open, load a track again to see its new cues.
+
+![The small window next to the clock](docs/images/tray.png)
+
+## When both programs changed the same cue
+
+Your main program wins. You can switch any single cue to the other one in **Conflicts**.
+
+![The Conflicts screen](docs/images/conflicts.png)
+
+## Restore a backup
+
+Before every sync, DJSync saves the Serato tags of each file it will change and a full copy of the rekordbox library. It keeps the last 20.
+
+1. Close rekordbox.
+2. Open **History**.
+3. Choose **Restore** next to the sync you want to undo.
+
+Restoring is itself listed in History, so you can undo that too.
+
+![The History screen](docs/images/history.png)
+
+## What is supported
+
+| | Read and written |
+| --- | --- |
+| Programs | Serato DJ Pro 5.0.0 and rekordbox 6.8.5 are the versions it was checked with |
+| Cues | Hot cues on pads A to H: position, name and color |
+| Files | MP3, WAV, AIFF, FLAC, and M4A with AAC at 44.1 kHz |
+| Windows | Made for Windows 10 (1809 or later) and Windows 11, 64-bit. Tested on Windows 10 22H2 |
+
+If DJSync meets a rekordbox library or a file it does not know, it leaves it alone and tells you why.
+
+## Known limits
+
+- Loops and memory cues are not synced. They are left as they are.
+- Skipped, because their cue timing could not be measured: Apple Lossless (ALAC), M4A at other sample rates, and some M4A files from iTunes.
+- FLAC files with changing block sizes, and files whose name does not match their content (an AIFF named `.wav`), are skipped.
+- Tracks have to be in your rekordbox collection. For the ones that are not, DJSync can export an XML file to import in rekordbox.
+- rekordbox has 16 cue colors. A Serato color becomes the closest one.
+- Libraries that use rekordbox Cloud Library Sync are not written.
+
+## Build
+
+You need Visual Studio 2026 with the C++ desktop workload, MSVC 14.52 and CMake 4.2 or later. Everything else is in this repository.
+
+```powershell
+cmake --preset x64
+cmake --build --preset release
+ctest --preset release -j 8
+```
+
+The result is `out/x64/Release/DJSync.exe`. The tests use made-up files only.
+
+How the formats work and what was measured is in [docs/FORMATS.md](docs/FORMATS.md). The design is in [PLAN.md](PLAN.md).
+
+## License
+
+DJSync is under the [MIT license](LICENSE). The software and fonts inside it are listed in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+
+Serato is a trademark of Serato Limited. rekordbox is a trademark of AlphaTheta Corporation.

@@ -26,11 +26,13 @@ public:
     void restore(const std::string&) override { app_.toast("Restored 12 music files and rekordbox."); }
     void start_fresh(const std::string&) override {}
     void export_missing(int64_t) override {}
-    void pick_folder() override { app_.setup.folder = "D:\\Music\\House"; }
-    void pick_rekordbox() override {}
-    void forget_rekordbox() override {}
+    void pick_folder() override { app_.setup.folder = "D:\\Music\\House"; app_.setup.chosen = true; }
+    void find_music() override {}
+    void pick_library(app::Program) override {}
+    void forget_library(app::Program) override {}
     void open_folder(int64_t) override {}
     void open_backups() override {}
+    void open_licenses() override {}
     void look_again() override {}
     void start_with_windows(bool on) override { app_.starts_with_windows = on; }
     void settings_changed() override {}

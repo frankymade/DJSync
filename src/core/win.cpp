@@ -26,6 +26,7 @@ Sha Sha256::done() {
     return s;
 }
 
+fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 std::string utf8(const fs::path& p) { auto s = p.u8string(); return {s.begin(), s.end()}; }
 
 fs::path long_path(const fs::path& p) {

@@ -16,4 +16,6 @@ void release_text(); // before the graphics device goes
 #define font_semibold 103
 #define font_display 104
 #define font_icons 105
+#define text_license 201
+#define text_third_party 202
 #define app_icon 1

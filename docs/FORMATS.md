@@ -80,6 +80,16 @@ Serato 5 adds both tags (FLAC: only `Markers2`). An empty `Markers_` has 14 entr
 
 Some M4A files also carry `primingoffset`, a base64 big-endian integer. Values seen: 2112 and 1088 samples. 2112 is the usual AAC encoder delay. Serato 5 wrote 2112 to both M4A test files although their containers declare 1024 and 1600 samples, so the value does not come from the container. See Timing for its effect.
 
+### Serato's own library
+
+Read only, to find the library and suggest music folders. DJSync never writes to it.
+
+- **Confirmed.** Serato 5 keeps `master.sqlite` in `%LOCALAPPDATA%\Serato\Library` (schema version 203, WAL mode).
+- **Confirmed.** `asset` has one row per track: `portable_id` is the path without the drive, `is_missing` marks files Serato lost, and `location_id` points to `connection`.
+- **Confirmed.** A `connection.database_uri` that ends in `root.sqlite` stands for the system drive. `X:/_Serato_/Library/location.sqlite` stands for drive X; that form was seen as a connection, but without tracks.
+- Some indexes need a collation that only Serato has, so queries use `NOT INDEXED`.
+- **Confirmed.** The older `database V2` in `Music\_Serato_` is a list of blocks (four letters, big-endian length). Each `otrk` holds a `pfil`: the path without the drive, UTF-16 big-endian.
+
 ## rekordbox 6.8.5
 
 ### Opening the database
@@ -127,7 +137,7 @@ Every edit also rewrites the track's `contentCue.Cues`, and updates `rb_local_us
 ### `contentCue`
 
 - **Confirmed.** One row per track, all cues as a JSON array.
-- **Differs.** When a track's last cue is removed, the row stays with `[]`. The published notes says to remove the row.
+- **Differs.** When a track's last cue is removed, the row stays with `[]`. The published notes say to remove the row.
 - `ID` equals the track's UUID (`ContentUUID`). `rb_cue_count` is NULL.
 - The JSON leaves out fields that are NULL. Its timestamps look like `2026-12-16T07:05:54.428+00:00`; table columns use `2026-12-16 07:05:54.428 +00:00`.
 

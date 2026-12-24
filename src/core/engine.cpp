@@ -12,7 +12,6 @@ namespace {
 using Slots = std::array<MaybeCue, serato::kSlots>;
 using Text = std::optional<std::string>;
 
-fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 // "ms,rgb,loop,name"
 Text pack(const MaybeCue& c) {
@@ -117,7 +116,13 @@ struct Transaction {
 
 Engine::Engine(fs::path data, fs::path rb) : data_(std::move(data)), rb_(std::move(rb)), lock_(INVALID_HANDLE_VALUE), db_([&] {
     fs::create_directories(data_);
-    lock_ = CreateFileW(long_path(data_ / "lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    for (int i = 0; i < 40; i++) { // Windows needs a moment to let go of the lock of a DJSync that was just ended
+        lock_ = CreateFileW(long_path(data_ / "lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        const DWORD e = GetLastError();
+        if (lock_ != INVALID_HANDLE_VALUE || (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED)) break;
+        if (i < 39) Sleep(50);
+        SetLastError(e);
+    }
     if (lock_ == INVALID_HANDLE_VALUE) {
         if (GetLastError() == ERROR_SHARING_VIOLATION) throw std::runtime_error("DJSync is already running");
         throw_file_error("open", data_, GetLastError());

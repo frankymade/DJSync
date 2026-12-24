@@ -50,7 +50,6 @@ std::string path_key(const fs::path& p) {
     CharLowerBuffW(s.data(), DWORD(s.size()));
     return utf8(s);
 }
-static fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 std::vector<LibTrack> SeratoProvider::read(const std::vector<fs::path>& files) {
     std::vector<LibTrack> out;
@@ -106,21 +105,32 @@ std::string quick_state(const fs::path& db) {
     return s;
 }
 
+PrivateCopy::PrivateCopy(const fs::path& db, const fs::path& scratch, const char* program) : dir_(scratch / ("read-" + new_uuid())) {
+    file = dir_ / db.filename();
+    fs::create_directories(dir_);
+    try {
+        // The program may save while this copies. A copy taken across a save is not one consistent state.
+        for (int i = 0;; i++) {
+            state = quick_state(db);
+            copy_database(db, dir_, true);
+            if (quick_state(db) == state) return;
+            if (i == 4) throw std::runtime_error(std::string(program) + " is busy saving. Try again in a moment");
+            fs::remove_all(dir_);
+            fs::create_directories(dir_);
+        }
+    } catch (...) { clear(); throw; }
+}
+void PrivateCopy::clear() { std::error_code e; fs::remove_all(dir_, e); }
+
+std::vector<std::string> RekordboxProvider::track_paths() {
+    std::vector<std::string> v;
+    for (auto& t : tracks()) if (!t.path.empty()) v.push_back(t.path);
+    return v;
+}
 std::vector<RbTrack> RekordboxProvider::tracks() {
-    // Never open the real file: SQLite may create side files next to it.
-    fs::path dir = scratch_ / ("read-" + new_uuid());
-    fs::create_directories(dir);
-    struct Cleanup { const fs::path& d; ~Cleanup() { std::error_code e; fs::remove_all(d, e); } } clean{dir};
-    // rekordbox may save while this copies. A copy taken across a save is not one consistent state.
-    for (int i = 0;; i++) {
-        state_ = quick_state(db_);
-        copy_database(db_, dir, true);
-        if (quick_state(db_) == state_) break;
-        if (i == 4) throw std::runtime_error("rekordbox is busy saving. Try again in a moment");
-        fs::remove_all(dir);
-        fs::create_directories(dir);
-    }
-    Db d = Db::open_rekordbox(dir / db_.filename());
+    PrivateCopy copy(db_, scratch_, "rekordbox");
+    state_ = copy.state;
+    Db d = Db::open_rekordbox(copy.file);
     read_only_ = djsync::why_read_only(d);
     return read_tracks(d);
 }

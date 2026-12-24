@@ -53,6 +53,7 @@ struct FileError : std::runtime_error {
 
 std::filesystem::path long_path(const std::filesystem::path& p); // adds \\?\ so long paths work
 std::string utf8(const std::filesystem::path& p);
+std::filesystem::path from_utf8(const std::string& s);
 Sha hash_file(const std::filesystem::path& p);
 // Atomic on NTFS. The old file is kept as `old` until the caller has checked the new one.
 void replace_file(const std::filesystem::path& target, const std::filesystem::path& with, const std::filesystem::path& old);

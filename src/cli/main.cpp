@@ -1,4 +1,5 @@
 #include "core/engine.hpp"
+#include "core/locate.hpp"
 #include "core/mpeg.hpp"
 #include "core/rekordbox.hpp"
 #include "core/serato.hpp"
@@ -342,6 +343,20 @@ static int undo_sync(const fs::path& data, const fs::path& snapshot, const fs::p
     return r.problems.empty() ? 0 : 1;
 }
 
+// What the first start would find on this PC. Only reads.
+static int find_libraries(const fs::path& serato_library, const fs::path& rekordbox_library) {
+    const fs::path scratch = fs::temp_directory_path() / "djsync-find";
+    std::vector<std::string> s, r;
+    printf("Serato     %s\n", utf8(serato_library).c_str());
+    if (!serato_library.empty()) printf("           %zu tracks\n", (s = serato_track_paths(serato_library, scratch)).size());
+    printf("rekordbox  %s\n", utf8(rekordbox_library).c_str());
+    if (!rekordbox_library.empty()) printf("           %zu tracks\n", (r = RekordboxProvider(rekordbox_library, scratch).track_paths()).size());
+    for (auto& h : suggest_folders(s, r, 4)) printf("%6d %6d  %s\n", h.serato, h.rekordbox, utf8(h.folder).c_str());
+    std::error_code e;
+    fs::remove_all(scratch, e);
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::wstring cmd = argc > 1 ? argv[1] : L"";
@@ -363,6 +378,7 @@ int wmain(int argc, wchar_t** argv) {
             printf("%lld\n", d.changes());
             return 0;
         }
+        if (cmd == L"find") return find_libraries(argc > 2 ? fs::path(argv[2]) : find_serato_library(), argc > 3 ? fs::path(argv[3]) : RekordboxProvider::find_database());
         if (cmd == L"rb-schema" && argc == 3) return rb_schema(argv[2]);
         if (cmd == L"rb-cues" && argc == 3) return rb_cues(argv[2]);
         if (cmd == L"rb-query" && argc == 4) return rb_query(argv[2], u8(argv[3]));
@@ -372,7 +388,7 @@ int wmain(int argc, wchar_t** argv) {
         fprintf(stderr, "error: %s\n", e.what());
         return 1;
     }
-    fprintf(stderr, "usage:\n  djsync-cli tags <file>...\n  djsync-cli survey <folder>\n  djsync-cli dry-run <folder>\n  djsync-cli rb-schema <db copy>\n"
+    fprintf(stderr, "usage:\n  djsync-cli tags <file>...\n  djsync-cli survey <folder>\n  djsync-cli dry-run <folder>\n  djsync-cli find [<Serato library> [<rekordbox library>]]\n  djsync-cli rb-schema <db copy>\n"
                     "  djsync-cli rb-cues <db copy>\n  djsync-cli rb-query <db copy> <sql>\n  djsync-cli rb-diff <before> <after>\n"
                     "  djsync-cli apply <snapshots> <db copy or -> <edits.tsv> [--real-library]\n  djsync-cli restore <snapshot> <db copy or -> [--real-library]\n"
                     "  djsync-cli sync <data folder> <music folder> <db copy> [--preview] [--primary-rekordbox] [--allow-deletes] [--wait]\n"

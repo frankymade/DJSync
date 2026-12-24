@@ -22,10 +22,20 @@ struct HistoryRow {
     int to_serato = 0, to_rekordbox = 0, conflicts = 0, problems = 0;
     bool was_restore = false, can_restore = false;
 };
-struct Programs { bool serato = false; std::string rekordbox, chosen; }; // `rekordbox`: path of the library in use; `chosen`: by the user
+struct ProgramLibrary {
+    std::string file;                 // the library in use, or empty
+    bool chosen = false;              // by the user
+    int tracks = -1;                  // -1: not counted yet
+    std::string problem;              // DJSync cannot use it
+    std::string limit;                // DJSync can only read it
+};
+struct Programs { ProgramLibrary serato, rekordbox; bool serato_installed = false; };
+struct MusicFolder { std::string name, folder; int serato = 0, rekordbox = 0; }; // tracks each library has in it
 struct Preview {
     enum Step { form, reading, ready, failed } step = form;
     std::string folder, stage, problem;
+    std::string own;                  // a folder the user picked that DJSync did not suggest
+    bool chosen = false;              // the user picked the folder, not DJSync
     int done = 0, total = 0, tracks = 0, to_serato = 0, to_rekordbox = 0;
     float part = 0;
     struct Item { std::string title, text; };
@@ -67,10 +77,12 @@ public:
     virtual void start_fresh(const std::string& file) = 0;
     virtual void export_missing(int64_t folder) = 0;
     virtual void pick_folder() = 0;   // for the setup
-    virtual void pick_rekordbox() = 0;
-    virtual void forget_rekordbox() = 0; // use the one rekordbox itself uses
+    virtual void find_music() = 0;    // both libraries, and folders to suggest
+    virtual void pick_library(Program p) = 0;
+    virtual void forget_library(Program p) = 0; // use the one DJSync finds by itself
     virtual void open_folder(int64_t folder) = 0;
     virtual void open_backups() = 0;
+    virtual void open_licenses() = 0;
     virtual void look_again() = 0;    // the user is back: see what changed in all folders
     virtual void start_with_windows(bool on) = 0;
     virtual void settings_changed() = 0;
@@ -83,6 +95,8 @@ public:
     std::vector<ConflictRow> conflicts;
     std::vector<HistoryRow> history;
     Programs programs;
+    std::vector<MusicFolder> music;   // suggestions, the best one first
+    bool music_known = false;
     Preview setup;
     Settings settings;
     bool started = false;             // the first answer has arrived
@@ -106,6 +120,7 @@ public:
     void ask(Dialog d);
     void ask_held(LibraryView& f);   // about a sync that would delete many cues
     void toast(const std::string& text, const char* action = nullptr, std::function<void()> run = {});
+    void drop_toast() { toast_until_ = 0; }
     LibraryView* find(int64_t folder);
     LibraryView& add_view(int64_t folder);
     Page page() const { return page_; }
@@ -124,7 +139,8 @@ private:
     void dialog(ImRect r);
     void toasts(ImRect r);
     void overlay();
-    void hello(ImRect r);
+    void start(ImRect r);             // until the first folder is added
+    bool first_time() const { return folders.empty() && history.empty(); }
     void sync_all();
     void flyout(ImRect area, bool from_top);
     void show(Page p, int64_t folder = 0); // brings the window up at this screen

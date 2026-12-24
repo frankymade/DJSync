@@ -466,6 +466,67 @@ TEST_CASE("a sync can fail or be cancelled at any point and be finished later") 
     w.settled();
 }
 
+TEST_CASE("the music folder disappearing during a sync loses nothing") {
+    static fs::path music, away;
+    static const char* at;
+    World w(4);
+    for (int i = 0; i < 4; i++) { w.in_serato({{0, cue(0, 1000)}}, i); w.in_rekordbox({{1, cue(1, 2000, rb(0xCC0000))}}, i); }
+    music = w.music; away = w.root / "unplugged";
+    SUBCASE("while music files are written") { at = "file replaced"; }
+    SUBCASE("between the two programs") { at = "between the two programs"; }
+    SUBCASE("while the backup is made") { at = "backup half made"; }
+    fault_point = [](const char* where) { if (!strcmp(where, at) && !fs::exists(away)) fs::rename(music, away); };
+    SyncReport r;
+    try { r = w.sync(); } catch (const std::exception& e) { r.problems.push_back({w.music, e.what()}); }
+    fault_point = nullptr;
+    REQUIRE(fs::exists(away));
+    CHECK(r.problems.size() + r.rekordbox_problem.size() > 0);
+    // Still unplugged: DJSync says so and must not take it for deleted cues.
+    const Bytes lib = load(w.db);
+    try { r = w.sync(); CHECK(r.to_serato + r.to_rekordbox == 0); } catch (const std::exception& e) { CHECK(std::string(e.what()) != ""); }
+    CHECK((load(w.db) == lib));
+    fs::rename(away, music);
+    r = w.sync();
+    CHECK(r.problems.empty());
+    CHECK(r.conflicts == 0);
+    for (int i = 0; i < 4; i++) { CHECK(w.serato(i).size() == 2); CHECK(w.rekordbox(i).size() == 2); }
+    CHECK_FALSE(w.leftovers());
+    w.settled();
+}
+
+TEST_CASE("a disk that fills up while the backup is made changes nothing") {
+    World w(2);
+    for (int i = 0; i < 2; i++) { w.in_serato({{0, cue(0, 1000)}}, i); w.in_rekordbox({{1, cue(1, 2000, rb(0xCC0000))}}, i); }
+    const Bytes lib = load(w.db), song = load(w.songs[0]);
+    fault_point = [](const char* where) { if (!strcmp(where, "backup half made")) throw_file_error("write", "x", ERROR_DISK_FULL); };
+    std::string says;
+    try { auto r = w.sync(); says = r.rekordbox_problem + (r.problems.empty() ? "" : r.problems[0].text); } catch (const std::exception& e) { says = e.what(); }
+    fault_point = nullptr;
+    CAPTURE(says);
+    CHECK(says != "");
+    CHECK((load(w.db) == lib));
+    CHECK((load(w.songs[0]) == song));
+    CHECK(w.sync().problems.empty());
+    w.settled();
+}
+
+TEST_CASE("an empty folder and a missing rekordbox library are no crash") {
+    World w(0);
+    auto r = w.sync();
+    CHECK(r.tracks == 0);
+    CHECK(r.problems.empty());
+    CHECK(r.snapshot.empty());
+    World x;
+    x.in_serato({{0, cue(0, 1000)}});
+    const Bytes song = load(x.songs[0]);
+    fs::remove_all(x.root / "rb");
+    std::string says;
+    try { says = x.sync().rekordbox_problem; } catch (const std::exception& e) { says = e.what(); }
+    CAPTURE(says);
+    CHECK(says != "");
+    CHECK((load(x.songs[0]) == song));
+}
+
 TEST_CASE("a rekordbox library DJSync does not know is only read") {
     World w;
     { Db d = Db::open_rekordbox(w.db, true); d.exec("UPDATE djmdProperty SET DBVersion='7000'"); d.query("PRAGMA wal_checkpoint(TRUNCATE)"); }

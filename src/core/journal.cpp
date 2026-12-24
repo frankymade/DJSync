@@ -7,7 +7,6 @@ namespace djsync {
 namespace fs = std::filesystem;
 
 static Bytes to_bytes(const std::string& s) { return {s.begin(), s.end()}; }
-static fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 static void put_be64(Bytes& b, uint64_t v) { put_be32(b, uint32_t(v >> 32)); put_be32(b, uint32_t(v)); }
 static Bytes pack(const std::vector<Splice>& v) {
