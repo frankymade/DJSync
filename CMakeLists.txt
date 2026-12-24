@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(DJSync VERSION 0.1.1 LANGUAGES C CXX)
+project(DJSync VERSION 0.1.2 LANGUAGES C CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "DJSync builds with MSVC only.")
