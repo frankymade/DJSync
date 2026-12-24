@@ -717,6 +717,7 @@ void Worker::open_backups() {
         tell([p = data_ / "snapshots"] { ui::shell.later.push_back([p] { ui::show_in_explorer(p); }); });
     }});
 }
+void Worker::open_project() { ui::shell.later.push_back([] { ui::open_page(djsync::kProject); }); }
 void Worker::open_licenses() {
     add({Kind::quick, 0, nullptr, [this](const Job&) {
         fs::create_directories(data_);

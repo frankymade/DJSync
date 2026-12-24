@@ -201,6 +201,10 @@ int main(int argc, char** argv) {
         shot(p + "settings", 1280, 840, k, 1248, page(Page::settings));
         shot(p + "settings-end", 1280, 840, k, 1248, [&](Stage& s) { page(Page::settings)(s); ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true); s.press(ImGuiKey_Tab); s.run(0.6f); });
         shot(p + "dialog", 1280, 840, k, 1248, [&](Stage& s) { world(s); s.app.ask({"This sync removes cues from 34 tracks", "Cues that you deleted in one program are deleted in the other too. In \xE2\x80\x9CHouse\xE2\x80\x9D that is more than usual, so nothing has been written yet. A backup is made first.", "Remove cues", "Do not sync", {"Slow Voltage (Extended Mix)", "Paper Lanterns", "Undertow", "Everything We Said on the Last Train Home Before the Lights Went Out (Tomas Reyl Extended Afterhours Remix)", "Salt Line", "a", "b", "c"}, {}}); settle(s); });
+        const auto logo = [&](auto&& more) { return [&, more](Stage& s) { world(s); s.app.go(Page::libraries, false); settle(s); s.click(60, 24); s.mouse(900, 780); more(s); }; };
+        shot(p + "about", 1280, 840, k, 1248, logo([](Stage& s) { s.run(1.2f); }));
+        shot(p + "about-small", 960, 620, k, 1248, logo([](Stage& s) { s.run(1.2f); }));
+        shot(p + "about-first", 1280, 840, k, 0, first([](Stage& s) { s.run(0.5f); s.click(60, 24); s.mouse(900, 780); }));
         shot(p + "menu", 1280, 840, k, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(1090, 182); s.mouse(1000, 260); settle(s); });
         shot(p + "toast", 1280, 840, k, 1248, [&](Stage& s) { world(s); s.app.toast("2 tracks could not be written.", "Show"); s.app.settings.frame_times = true; settle(s); });
         shot(p + "fatal", 1280, 840, k, 0, [&](Stage& s) { s.app.fatal = "This data was saved by a newer version of DJSync."; settle(s); });
@@ -279,6 +283,15 @@ int main(int argc, char** argv) {
         tray("fatal", Popup::flyout, 0, [](Stage& s) { s.app.fatal = "This data was saved by a newer version of DJSync."; });
         tray("everything", Popup::flyout, 1248, [&](Stage& s) { world(s); s.view.held = "34 tracks"; s.view.lib.queued = true; s.view.lib.waiting = 12; s.view.lib.notice = "This rekordbox library has a layout that DJSync does not know. It is only read, never changed."; s.view.lib.notice_warns = true; s.app.toast("2 tracks could not be written.", "Show"); });
     }
+    for (int i = 0; i < 5; i++) shot("about-in-" + std::to_string(i), 1280, 840, 1, 1248, [&](Stage& s) { world(s); s.app.go(Page::libraries, false); settle(s); s.click(60, 24); s.run(0.04f + 0.07f * float(i)); });
+    for (int n : {1, 2, 3, 4}) shot("about-focus-" + std::to_string(n), 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.6f); for (int i = 0; i < n; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
+    shot("about-link", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.mouse(740, 544); s.run(0.3f); });
+    shot("about-escape", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.press(ImGuiKey_Escape); s.run(0.5f); });
+    shot("about-beside", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.click(200, 700); s.run(0.5f); });
+    shot("about-go", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.click(340, 24); s.run(0.5f); });
+    shot("about-update", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.app.offer_update("0.2.0"); s.run(0.6f); });
+    shot("about-question", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.app.ask({"Remove this folder?", "Your music and cues stay as they are.", "Remove", "Cancel", {}, {}}); s.run(0.6f); });
+    shot("hover-logo", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.mouse(60, 24); s.run(0.3f); });
     shot("libraries-held", 1280, 840, 1, 1248, [&](Stage& s) { world(s); s.view.held = "34 tracks"; s.app.go(Page::libraries, false); settle(s); });
     shot("closing", 1280, 840, 1, 1248, [&](Stage& s) { world(s); s.app.closing(); settle(s); });
     shot("large", 2560, 1400, 1, 5000, chosen);

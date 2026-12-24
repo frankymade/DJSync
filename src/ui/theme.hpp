@@ -17,7 +17,7 @@ constexpr ImU32 hello[] = {rgb(0xE62828), rgb(0xE0641B), rgb(0xB4BE04), rgb(0x10
 constexpr ImU32 selection = rgb(0xFFFFFF, 0.20f);
 constexpr float off = 0.4f, close_press = 0.35f; // strength of a track that is left out, and of the pressed close button
 constexpr float cue_min = 0.11f;                // least luminance of a cue on screen: 3 to 1 against the canvas
-constexpr ImU32 focus = rgb(0xFFFFFF), shadow = rgb(0x000000, 0.012f);
+constexpr ImU32 focus = rgb(0xFFFFFF), shadow = rgb(0x000000, 0.012f), glow = rgb(0xFFFFFF, 0.13f);
 constexpr ImU32 row_hover = rgb(0xFFFFFF, 0.035f), row_selected = rgb(0xFFFFFF, 0.075f);
 constexpr ImU32 rail = rgb(0x2C2C32), rail_off = rgb(0x1C1C20);
 constexpr ImU32 close_hover = rgb(0xC42B1C);   // what Windows uses
@@ -51,6 +51,7 @@ constexpr float bone = 8, bone_short = 30, bone_long = 84;                      
 constexpr float tooltip_w = 380;
 constexpr float flyout_w = 360, flyout_h = 520, flyout_edge = 12, flyout_shadow = 12, flyout_rise = 10, flyout_most = 4; // the small window above the tray
 constexpr float update_w = 400;                                                      // the card about a new version
+constexpr float about_w = 400, about_mark = 4, about_top = 48, about_glow = 104, about_apart = 1.5f;       // the card behind the logo: its mark is this many times the one in the title bar
 constexpr float hello_w = 360, hello_h = 96, start_w = 680;
 constexpr float radio = 18, radio_dot = 8, hints = 4;                                // the folders to choose from in the setup
 constexpr float overlay_w = 300, overlay_h = 96;

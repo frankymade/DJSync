@@ -68,12 +68,19 @@ void App::title_bar(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     const float cy = ImFloor(r.GetCenter().y), on = anim::to(ImHashStr("active"), shell.active ? 1.0f : 0.0f, time::change);
     shell.controls.clear();
-    // The mark: one cue, in both programs.
-    const float x = r.Min.x + px(size::page), bw = px(size::cue_w), bh = px(size::cue_h), off = px(size::cue_h) / 4;
+    // The logo opens what there is to know about DJSync. Not where the keyboard starts: that is the first screen.
+    const float x = r.Min.x + px(size::page), word = x + px(size::brand_x), half = px(size::nav_h) / 2;
+    const ImRect logo(x - px(size::nav_pad), cy - half, ImCeil(word + width(fonts.display, type::brand, "DJSync")) + px(size::nav_pad), cy + half);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNavDefaultFocus, true);
+    const Hit brand = hit("about", logo, !asking_);
+    ImGui::PopItemFlag();
+    shell.controls.push_back(logo);
+    d->AddRectFilled(logo.Min, logo.Max, fade(mix(color::fill, color::line, brand.press), brand.hover), px(radius::control));
+    if (brand.clicked) { if (!about_) about_apart_ = {size::about_apart, 0, 0}; about_ = focus_about_ = !about_; }
     const ImU32 ink = mix(color::muted, color::text, on);
-    d->AddRectFilled({x, cy - off - bh / 2}, {x + bw, cy - off + bh / 2}, ink, px(radius::pill));
-    d->AddRectFilled({x + bw + off, cy + off - bh / 2}, {x + bw * 2 + off, cy + off + bh / 2}, ink, px(radius::pill));
-    float nx = text(d, fonts.display, type::brand, x + px(size::brand_x), cy, ink, "DJSync") + px(size::page);
+    mark(d, x, cy, 1, ink);
+    float nx = text(d, fonts.display, type::brand, word, cy, ink, "DJSync") + px(size::page);
+    focus_ring(d, brand, radius::control);
     // Before there is anything to go to, this place says how far the setup is.
     const bool steps = started && fatal.empty() && first_time() && !put_off() && (page_ == Page::libraries || page_ == Page::setup);
     if (steps) {
@@ -100,7 +107,7 @@ void App::title_bar(ImRect r) {
         const float e = text(d, fonts.medium, type::body, nx + px(size::nav_pad), cy, mix(mix(color::muted, color::soft, h.hover), color::text, cur), name);
         if (!count.empty()) digits(d, fonts.medium, type::body, e + px(size::badge_gap), cy, color::accent, count);
         focus_ring(d, h, radius::control);
-        if (h.clicked) go(page, !by_keyboard());
+        if (h.clicked) { about_ = false; go(page, !by_keyboard()); }
         nx += w;
     }
     const float bwidth = px(size::caption_w);
@@ -175,6 +182,67 @@ void App::dialog(ImRect r) {
     ImGui::End();
 }
 
+void App::about(ImRect r) {
+    if (asking_) about_ = false; // a question is more important
+    const float in = anim::to(ImHashStr("about"), about_ ? 1.0f : 0.0f, about_ ? time::dialog : time::dialog_out);
+    if (in <= 0) return;
+    ImGui::SetNextWindowPos(r.Min);
+    ImGui::SetNextWindowSize(r.GetSize());
+    if (focus_about_) { ImGui::SetNextWindowFocus(); focus_about_ = false; }
+    ImGui::Begin("##about", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground | (about_ ? 0 : ImGuiWindowFlags_NoInputs));
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(r.Min, r.Max, fade(color::backdrop, in));
+    const float pad = px(size::dialog_pad), wide = px(size::wide), line = px(size::line), c = px(size::control), row = px(size::small_row), w = px(size::about_w);
+    const float mark_h = px(size::cue_h * size::about_mark) * 1.5f, mark_w = px(size::cue_w * size::about_mark) * 2 + px(size::cue_h * size::about_mark) / 4;
+    const float h = px(size::about_top) + mark_h + pad + wide + px(size::half) + line + pad + row * 3 + px(size::pad) + c + px(size::pad) + line + px(size::pad);
+    const ImVec2 p(ImFloor(r.GetCenter().x - w / 2), ImFloor(r.GetCenter().y - h / 2));
+    const ImRect card(p, p + ImVec2(w, h));
+    Group g = group();
+    shadow(d, card, radius::panel, 1);
+    d->AddRectFilled(card.Min, card.Max, color::surface, px(radius::panel));
+    const float mid = ImFloor(card.GetCenter().x), left = p.x + pad, right = card.Max.x - pad;
+    float y = p.y + px(size::about_top);
+    // The two halves arrive from above and below, like a cue that is now in both programs.
+    about_apart_.step(reduced_motion ? 10.0f : anim::dt(), time::travel, time::travel_bounce);
+    if (about_apart_.moving()) anim::keep_moving();
+    ImGui::PushClipRect(card.Min, card.Max, true);
+    glow(d, {mid, y + mark_h / 2}, px(size::about_glow));
+    mark(d, ImFloor(mid - mark_w / 2), y + mark_h / 2, size::about_mark, fade(color::text, 1 - ImSaturate(about_apart_.x / size::about_apart)), about_apart_.x);
+    ImGui::PopClipRect();
+    d->AddRect(card.Min, card.Max, color::line_hover, px(radius::panel), line_px(size::hairline));
+    auto centered = [&](ImFont* f, float size, ImU32 ink, std::string_view s, float cy) { text(d, f, size, ImFloor(mid - width(f, size, s) / 2), cy, ink, s); };
+    y += mark_h + pad;
+    centered(fonts.display, type::title, color::text, "DJSync", y + wide / 2);
+    y += wide + px(size::half);
+    centered(fonts.regular, type::body, color::soft, "Hot cues in sync between Serato and rekordbox.", y + line / 2);
+    y += line + pad;
+    bool github = false;
+    for (const char* what : {"Version", "Made by", "GitHub"}) {
+        const float cy = ImFloor(y + row / 2);
+        divider(left, right, y);
+        text(d, fonts.regular, type::body, left, cy, color::muted, what);
+        if (*what == 'G') github = link("github", right, cy, "github.com/frankymade/DJSync");
+        else { const std::string s = *what == 'V' ? version : "frankymade"; text(d, fonts.medium, type::body, right - ImCeil(width(fonts.medium, type::body, s)), cy, color::text, s); }
+        y += row;
+    }
+    divider(left, right, y);
+    y += px(size::pad);
+    const float bw = ImFloor((right - left - px(size::gap)) / 2);
+    const bool news = button("new", {left, y, left + bw, y + c}, "What\xE2\x80\x99s new", nullptr, Look::quiet);
+    const bool licenses = button("licenses", {right - bw, y, right, y + c}, "Licenses", nullptr, Look::quiet);
+    y += c + px(size::pad);
+    centered(fonts.regular, type::eyebrow, color::muted, "Not affiliated with Serato or AlphaTheta.", y + line / 2);
+    const float edge = px(size::gap);
+    const bool shut = button("close about", {card.Max.x - edge - c, p.y + edge, card.Max.x - edge, p.y + edge + c}, nullptr, icon::close, Look::plain);
+    end(g, in, {}, reduced_motion ? 1.0f : ImLerp(size::dialog_from, 1.0f, in), r.GetCenter());
+    if (github) backend->open_project();
+    if (news) backend->open_release(version);
+    if (licenses) backend->open_licenses();
+    const bool beside = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !card.Contains(ImGui::GetMousePos());
+    if (about_ && (shut || beside || ImGui::IsKeyPressed(ImGuiKey_Escape))) { about_ = false; focus_page_ = true; }
+    ImGui::End();
+}
+
 void App::toasts(ImRect r) {
     const bool on = !toast_.empty() && anim::now() < toast_until_;
     auto* v = page() == Page::library ? find(open_) : nullptr;
@@ -223,7 +291,7 @@ void App::start_update() {
 // The card about a new version. It leaves the screen behind it usable.
 void App::update_card(ImRect r) {
     const auto step = fresh.step;
-    const bool on = update_open_ && !asking_ && started && !fresh.version.empty();
+    const bool on = update_open_ && !asking_ && !about_ && started && !fresh.version.empty();
     const float in = anim::to(ImHashStr("update"), on ? 1.0f : 0.0f, on ? time::enter : time::dialog_out);
     update_h_ = 0;
     if (!on) update_focused_ = false;
@@ -325,11 +393,11 @@ void App::frame() {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground;
     ImGui::SetNextWindowPos({0, 0});
     ImGui::SetNextWindowSize(full);
-    if (focus_page_ && !asking_) { ImGui::SetNextWindowFocus(); focus_page_ = false; }
+    if (focus_page_ && !asking_ && !about_) { ImGui::SetNextWindowFocus(); focus_page_ = false; }
     ImGui::Begin("DJSync", nullptr, flags);
     title_bar({0, 0, full.x, top});
-    ImGui::BeginDisabled(asking_);
-    if (!asking_ && !update_focused_ && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape) && (page_ == Page::library || page_ == Page::setup) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    ImGui::BeginDisabled(asking_ || about_);
+    if (!asking_ && !about_ && !update_focused_ && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape) && (page_ == Page::library || page_ == Page::setup) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
         LibraryView* v = page_ == Page::library ? find(open_) : nullptr;
         if (!v || !v->escape()) go(Page::libraries, false);
     }
@@ -353,6 +421,7 @@ void App::frame() {
     ImGui::PopID();
     ImGui::EndDisabled();
     ImGui::End();
+    about(body);
     dialog(body);
     update_card(body);
     toasts(body);

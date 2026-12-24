@@ -33,6 +33,7 @@ public:
     void open_folder(int64_t) override {}
     void open_backups() override {}
     void open_licenses() override {}
+    void open_project() override {}
     void look_again() override {}
     void start_with_windows(bool on) override { app_.starts_with_windows = on; }
     void settings_changed() override {}

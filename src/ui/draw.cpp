@@ -144,6 +144,41 @@ void shadow(ImDrawList* d, ImRect r, float round, float alpha) {
     for (float i = size::shadow_layers; i > 0; i--) { const float o = px(i * size::shadow_step); d->AddRectFilled(r.Min - ImVec2(o, o - drop), r.Max + ImVec2(o, o + drop), fade(color::shadow, alpha), px(round) + o); }
 }
 
+void glow(ImDrawList* d, ImVec2 middle, float radius) {
+    constexpr int rings = 12, sides = 64;
+    const ImVec2 white = d->_Data->TexUvWhitePixel;
+    d->PrimReserve(rings * sides * 6, (rings + 1) * (sides + 1));
+    const auto first = d->_VtxCurrentIdx;
+    for (int r = 0; r <= rings; r++) {
+        const float t = float(r) / rings, left = (1 - t * t) * (1 - t * t);
+        for (int i = 0; i <= sides; i++) {
+            const float a = IM_PI * 2 * float(i) / sides;
+            d->PrimWriteVtx(middle + ImVec2(ImCos(a), ImSin(a)) * (radius * t), white, fade(color::glow, left));
+        }
+    }
+    for (int r = 0; r < rings; r++) for (int i = 0; i < sides; i++) {
+        const auto a = first + ImDrawIdx(r * (sides + 1) + i), b = a + ImDrawIdx(sides + 1);
+        for (auto v : {a, a + 1, b + 1, a, b + 1, b}) d->PrimWriteIdx(ImDrawIdx(v));
+    }
+}
+void mark(ImDrawList* d, float x, float cy, float times, ImU32 c, float apart) {
+    const float w = px(size::cue_w * times), h = px(size::cue_h * times), off = px(size::cue_h * times) / 4, far = off * apart, round = px(radius::pill * times);
+    d->AddRectFilled({x, cy - off - far - h / 2}, {x + w, cy - off - far + h / 2}, c, round);
+    d->AddRectFilled({x + w + off, cy + off + far - h / 2}, {x + w * 2 + off, cy + off + far + h / 2}, c, round);
+}
+bool link(const char* id, float right, float cy, std::string_view s) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float w = ImCeil(width(fonts.medium, type::body, s)), x = right - w, half = px(size::line) / 2;
+    Hit h = hit(id, {x - px(size::half), cy - half, right + px(size::half), cy + half});
+    if (h.hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    const ImU32 c = mix(color::soft, color::text, h.hover);
+    text(d, fonts.medium, type::body, x, cy, c, s);
+    const float y = cy + half - px(size::half) / 2;
+    d->AddRectFilled({x, y}, {right, y + line_px(size::hairline)}, mix(color::line_hover, c, h.hover));
+    focus_ring(d, h, radius::small);
+    return h.clicked;
+}
+
 bool by_keyboard() { return GImGui->NavActivateId != 0 && GImGui->NavInputSource == ImGuiInputSource_Keyboard; }
 
 Hit hit(const char* id, ImRect r, bool enabled) {

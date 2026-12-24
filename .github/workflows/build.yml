@@ -24,7 +24,7 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $found = (Get-ChildItem "$vs\VC\Tools\MSVC" -Directory).Name
           "Found MSVC $($found -join ', ')"
-          if (-not ($found -like '14.52.*')) { Write-Error 'MSVC 14.52 is not on this runner image. Update the pin in CMakePresets.json together with PLAN.md.'; exit 1 }
+          if (-not ($found -like '14.52.*')) { Write-Error 'MSVC 14.52 is not on this runner image. Update the pin in CMakePresets.json.'; exit 1 }
 
       - name: Check the version and what is new in it
         if: startsWith(github.ref, 'refs/tags/')

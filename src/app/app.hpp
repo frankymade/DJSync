@@ -91,6 +91,7 @@ public:
     virtual void open_folder(int64_t folder) = 0;
     virtual void open_backups() = 0;
     virtual void open_licenses() = 0;
+    virtual void open_project() = 0;  // its page on GitHub
     virtual void look_again() = 0;    // the user is back: see what changed in all folders
     virtual void start_with_windows(bool on) = 0;
     virtual void settings_changed() = 0;
@@ -135,7 +136,7 @@ public:
     void ask(Dialog d);
     void ask_held(LibraryView& f);   // about a sync that would delete many cues
     void offer_update(const std::string& version);
-    void show_update() { update_open_ = focus_update_ = true; }
+    void show_update() { update_open_ = focus_update_ = true; about_ = false; }
     bool newer_version() const { return !fresh.version.empty() && (fresh.step == Update::offered || fresh.step == Update::failed); }
     bool shown() const { return visible_; } // the window, not only the icon next to the clock
     void toast(const std::string& text, const char* action = nullptr, std::function<void()> run = {});
@@ -155,6 +156,7 @@ private:
     void settings_page(ImRect r);
     void title_bar(ImRect r);
     void dialog(ImRect r);
+    void about(ImRect r);             // what DJSync is and who makes it, behind the logo
     void toasts(ImRect r);
     void update_card(ImRect r);
     void start_update();
@@ -184,6 +186,8 @@ private:
     double toast_until_ = 0;
     bool update_open_ = false, focus_update_ = false, update_focused_ = false; // the card about the new version
     float update_h_ = 0;              // how much of the lower edge it takes
+    bool about_ = false, focus_about_ = false;
+    ui::Spring about_apart_;          // the two halves of its mark come together
     int setup_list_ = 0;
     std::vector<int64_t> batch_;      // the folders of the sync that runs now
     float batch_part_ = 0;

@@ -33,6 +33,9 @@ void end(Group g, float alpha, ImVec2 move = {}, float scale = 1, ImVec2 around 
 float paragraph(ImDrawList* d, ImFont* f, float size, float x, float top, ImU32 c, std::string_view s, float max_w, bool centered = false); // wraps; returns the bottom
 float paragraph_height(ImFont* f, float size, std::string_view s, float max_w);
 void shadow(ImDrawList* d, ImRect r, float round, float alpha);
+void glow(ImDrawList* d, ImVec2 middle, float radius); // soft light, strongest in the middle
+void mark(ImDrawList* d, float x, float cy, float times, ImU32 c, float apart = 0); // DJSync's own: one cue, in both programs. `apart`: how far the two still have to go
+bool link(const char* id, float right, float cy, std::string_view s); // ends at `right`
 
 enum class Look { primary, quiet, plain };  // plain: only its plate on hover
 bool button(const char* id, ImRect r, const char* label, const char* glyph, Look look, bool enabled = true); // no label: a square with an icon

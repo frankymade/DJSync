@@ -8,7 +8,7 @@
 // New versions of DJSync itself, from its releases on GitHub. This is the only part that uses the network.
 namespace djsync {
 
-inline const std::string kReleases = "https://github.com/frankymade/DJSync/releases";
+inline const std::string kProject = "https://github.com/frankymade/DJSync", kReleases = kProject + "/releases";
 
 struct UpdateError : std::runtime_error {
     explicit UpdateError(const std::string& what, bool by_hand = false) : std::runtime_error(what), by_hand(by_hand) {}

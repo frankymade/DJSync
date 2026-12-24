@@ -113,7 +113,7 @@ It sets the version (also on the download page), tags it and pushes. GitHub buil
 
 The download page is [index.html](index.html). GitHub Pages shows it from the `main` branch, so a push to `main` updates it. [tools/make_site.py](tools/make_site.py) makes its pictures.
 
-How the formats work and what was measured is in [docs/FORMATS.md](docs/FORMATS.md). The design is in [PLAN.md](PLAN.md).
+How the formats work and what was measured is in [docs/FORMATS.md](docs/FORMATS.md).
 
 ## License
 
