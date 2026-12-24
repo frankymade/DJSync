@@ -211,7 +211,8 @@ static int dry_run(const fs::path& root) {
     return 0;
 }
 
-// For now the command line tool only writes below a folder that holds this marker file.
+// The command line tool only writes below a folder that holds this marker file.
+// --real-library lifts that for the rekordbox database alone, never for music files.
 static void require_copy(const fs::path& p) {
     for (fs::path d = fs::absolute(p).parent_path(); d.has_relative_path(); d = d.parent_path())
         if (fs::exists(d / ".djsync-copies")) return;
@@ -227,7 +228,7 @@ static std::string same_path(const fs::path& p) {
 
 // Each line: serato|rb <tab> file <tab> pad 1-8 <tab> set|delete <tab> ms <tab> color <tab> name
 // Color is RRGGBB for serato, and a rekordbox color number or - for rb.
-static int apply(const fs::path& snapshots, const fs::path& db, const fs::path& script) {
+static int apply(const fs::path& snapshots, const fs::path& db, const fs::path& script, bool real) {
     require_copy(snapshots / "x");
     std::map<std::string, std::vector<serato::CueEdit>> files;
     std::map<std::string, std::vector<RbEdit>> tracks;
@@ -251,7 +252,7 @@ static int apply(const fs::path& snapshots, const fs::path& db, const fs::path& 
         }
     }
     for (auto& [p, e] : files) require_copy(wide(p));
-    if (!tracks.empty()) require_copy(db);
+    if (!tracks.empty() && !real) require_copy(db);
     Snapshot snap = Snapshot::create(snapshots);
     printf("snapshot %s\n", u8(snap.folder().filename().wstring()).c_str());
     int failed = 0;
@@ -286,9 +287,9 @@ static int apply(const fs::path& snapshots, const fs::path& db, const fs::path& 
     return failed ? 1 : 0;
 }
 
-static int restore(const fs::path& snapshot, const fs::path& db) {
+static int restore(const fs::path& snapshot, const fs::path& db, bool real) {
     require_copy(snapshot);
-    if (fs::exists(db)) require_copy(db);
+    if (fs::exists(db) && !real) require_copy(db);
     Snapshot undo = Snapshot::create(snapshot.parent_path());
     auto r = Snapshot::open(snapshot).restore(undo);
     printf("files restored exactly %d, cue tags only %d, already as before %d, rekordbox %s\n", r.files, r.cues_only, r.unchanged, r.database ? "restored" : "unchanged");
@@ -303,8 +304,10 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == L"tags" && argc > 2) { for (int i = 2; i < argc; i++) dump_file(argv[i]); return 0; }
         if (cmd == L"survey" && argc == 3) return survey(argv[2]);
         if (cmd == L"dry-run" && argc == 3) return dry_run(argv[2]);
-        if (cmd == L"apply" && argc == 5) return apply(argv[2], argv[3], argv[4]);
-        if (cmd == L"restore" && argc == 4) return restore(argv[2], argv[3]);
+        bool real = argc > 2 && std::wstring_view(argv[argc - 1]) == L"--real-library";
+        int n = argc - real;
+        if (cmd == L"apply" && n == 5) return apply(argv[2], argv[3], argv[4], real);
+        if (cmd == L"restore" && n == 4) return restore(argv[2], argv[3], real);
         if (cmd == L"rb-schema" && argc == 3) return rb_schema(argv[2]);
         if (cmd == L"rb-cues" && argc == 3) return rb_cues(argv[2]);
         if (cmd == L"rb-query" && argc == 4) return rb_query(argv[2], u8(argv[3]));
@@ -316,6 +319,6 @@ int wmain(int argc, wchar_t** argv) {
     }
     fprintf(stderr, "usage:\n  djsync-cli tags <file>...\n  djsync-cli survey <folder>\n  djsync-cli dry-run <folder>\n  djsync-cli rb-schema <db copy>\n"
                     "  djsync-cli rb-cues <db copy>\n  djsync-cli rb-query <db copy> <sql>\n  djsync-cli rb-diff <before> <after>\n"
-                    "  djsync-cli apply <snapshots> <db copy or -> <edits.tsv>\n  djsync-cli restore <snapshot> <db copy or ->\n");
+                    "  djsync-cli apply <snapshots> <db copy or -> <edits.tsv> [--real-library]\n  djsync-cli restore <snapshot> <db copy or -> [--real-library]\n");
     return 2;
 }
