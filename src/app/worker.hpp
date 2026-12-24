@@ -41,6 +41,7 @@ public:
     void open_backups() override;
     void open_licenses() override;
     void open_project() override;
+    void report_problem() override;
     void look_again() override;
     void start_with_windows(bool on) override;
     void settings_changed() override;

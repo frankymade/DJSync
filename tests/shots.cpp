@@ -290,7 +290,7 @@ int main(int argc, char** argv) {
         tray("everything", Popup::flyout, 1248, [&](Stage& s) { world(s); s.view.held = "34 tracks"; s.view.lib.queued = true; s.view.lib.waiting = {12, 3}; s.view.lib.notice = "This rekordbox library has a layout that DJSync does not know. It is only read, never changed."; s.view.lib.notice_warns = true; s.app.toast("2 tracks could not be written.", "Show"); });
     }
     for (int i = 0; i < 5; i++) shot("about-in-" + std::to_string(i), 1280, 840, 1, 1248, [&](Stage& s) { world(s); s.app.go(Page::libraries, false); settle(s); s.click(60, 24); s.run(0.04f + 0.07f * float(i)); });
-    for (int n : {1, 2, 3, 4}) shot("about-focus-" + std::to_string(n), 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.6f); for (int i = 0; i < n; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
+    for (int n : {1, 2, 3, 4, 5}) shot("about-focus-" + std::to_string(n), 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.6f); for (int i = 0; i < n; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
     shot("about-link", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.mouse(740, 544); s.run(0.3f); });
     shot("about-escape", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.press(ImGuiKey_Escape); s.run(0.5f); });
     shot("about-beside", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.8f); s.click(200, 700); s.run(0.5f); });

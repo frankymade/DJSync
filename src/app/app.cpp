@@ -194,7 +194,7 @@ void App::about(ImRect r) {
     d->AddRectFilled(r.Min, r.Max, fade(color::backdrop, in));
     const float pad = px(size::dialog_pad), wide = px(size::wide), line = px(size::line), c = px(size::control), row = px(size::small_row), w = px(size::about_w);
     const float mark_h = px(size::cue_h * size::about_mark) * 1.5f, mark_w = px(size::cue_w * size::about_mark) * 2 + px(size::cue_h * size::about_mark) / 4;
-    const float h = px(size::about_top) + mark_h + pad + wide + px(size::half) + line + pad + row * 3 + px(size::pad) + c + px(size::pad) + line + px(size::pad);
+    const float h = px(size::about_top) + mark_h + pad + wide + px(size::half) + line + pad + row * 3 + px(size::pad) + c * 2 + px(size::gap) + px(size::pad) + line + px(size::pad);
     const ImVec2 p(ImFloor(r.GetCenter().x - w / 2), ImFloor(r.GetCenter().y - h / 2));
     const ImRect card(p, p + ImVec2(w, h));
     Group g = group();
@@ -227,6 +227,8 @@ void App::about(ImRect r) {
     }
     divider(left, right, y);
     y += px(size::pad);
+    const bool report = button("report", {left, y, right, y + c}, "Report a problem", nullptr, Look::quiet);
+    y += c + px(size::gap);
     const float bw = ImFloor((right - left - px(size::gap)) / 2);
     const bool news = button("new", {left, y, left + bw, y + c}, "What\xE2\x80\x99s new", nullptr, Look::quiet);
     const bool licenses = button("licenses", {right - bw, y, right, y + c}, "Licenses", nullptr, Look::quiet);
@@ -236,6 +238,7 @@ void App::about(ImRect r) {
     const bool shut = button("close about", {card.Max.x - edge - c, p.y + edge, card.Max.x - edge, p.y + edge + c}, nullptr, icon::close, Look::plain);
     end(g, in, {}, reduced_motion ? 1.0f : ImLerp(size::dialog_from, 1.0f, in), r.GetCenter());
     if (github) backend->open_project();
+    if (report) backend->report_problem();
     if (news) backend->open_release(version);
     if (licenses) backend->open_licenses();
     const bool beside = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !card.Contains(ImGui::GetMousePos());

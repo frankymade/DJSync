@@ -722,6 +722,7 @@ void Worker::open_backups() {
     }});
 }
 void Worker::open_project() { ui::shell.later.push_back([] { ui::open_page(djsync::kProject); }); }
+void Worker::report_problem() { ui::shell.later.push_back([page = djsync::problem_page(app_.version)] { ui::open_page(page); }); }
 void Worker::open_licenses() {
     add({Kind::quick, 0, nullptr, [this](const Job&) {
         fs::create_directories(data_);

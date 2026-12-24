@@ -97,6 +97,10 @@ struct Installed {
 };
 }
 
+TEST_CASE("the form for a problem gets the version and nothing else") {
+    CHECK(problem_page("0.1.5") == "https://github.com/frankymade/DJSync/issues/new?template=problem.yml&version=0.1.5");
+}
+
 TEST_CASE("versions are compared as numbers, and anything else is never newer") {
     CHECK(is_newer("0.10.0", "0.9.9"));
     CHECK(is_newer("1.0.0", "0.99.99"));

@@ -1,0 +1,60 @@
+name: Report a problem
+description: Something in DJSync does not work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Everything you write here is public. Leave out folder names or pictures you do not want others to see.
+        If a sync did something wrong, you can undo it first: open **History** in DJSync and choose **Restore**.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what DJSync did. If it showed a message, copy it here.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DJSync version
+      description: Click the DJSync logo to see it.
+      placeholder: 0.1.4
+    validations:
+      required: true
+  - type: dropdown
+    id: rekordbox
+    attributes:
+      label: rekordbox
+      options:
+        - rekordbox 7
+        - rekordbox 6
+        - Older
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: serato
+    attributes:
+      label: Serato DJ
+      options:
+        - Version 5
+        - Version 4
+        - Version 3 or older
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows
+      options:
+        - Windows 11
+        - Windows 10
+        - Not sure
+  - type: input
+    id: files
+    attributes:
+      label: File type of the track
+      description: Only if it is about certain tracks.
+      placeholder: MP3, FLAC, WAV, AIFF or M4A

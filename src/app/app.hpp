@@ -95,6 +95,7 @@ public:
     virtual void open_backups() = 0;
     virtual void open_licenses() = 0;
     virtual void open_project() = 0;  // its page on GitHub
+    virtual void report_problem() = 0; // the form for it, in the browser
     virtual void look_again() = 0;    // the user is back: see what changed in all folders
     virtual void start_with_windows(bool on) = 0;
     virtual void settings_changed() = 0;

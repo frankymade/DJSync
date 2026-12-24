@@ -296,7 +296,7 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
         <p>If DJSync meets a rekordbox library or a music file it does not know, it leaves it alone and tells you why.</p>
       </div>
       <dl class="facts">
-        <div><dt>Programs</dt><dd>Checked with Serato DJ Pro 5.0.0 and rekordbox 6.8.5.</dd></div>
+        <div><dt>Programs</dt><dd>Checked with Serato DJ Pro 5.0.0 and rekordbox 6.8.5. Not tested with rekordbox 7 yet.</dd></div>
         <div><dt>Cues</dt><dd>Hot cues on pads A to H, with position, name and color. Loops and memory cues stay as they are and are not synced.</dd></div>
         <div><dt>Comments</dt><dd>Copied from Serato to rekordbox. A comment you typed in rekordbox yourself stays.</dd></div>
         <div><dt>Music files</dt><dd>MP3, WAV, AIFF, FLAC, and M4A with AAC at 44.1 kHz. Apple Lossless is skipped. Only the cue tags change, never the audio.</dd></div>
@@ -330,6 +330,8 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
         <div><h3>Does it copy comments?</h3><p>Yes, from Serato to rekordbox, in the same sync as the cues. If you typed your own comment in rekordbox, DJSync leaves it alone.</p></div>
         <div><h3>Does it sync loops, beatgrids or playlists?</h3><p>No, only hot cues and comments. DJSync leaves everything else as it is.</p></div>
         <div><h3>Do I have to close rekordbox?</h3><p>Yes, for the cues that go to rekordbox. If it is open, they wait and are written when you close it.</p></div>
+        <div><h3>Does it work with rekordbox 7?</h3><p>Nobody has tested that yet. If DJSync does not recognize your library, it only reads it and changes nothing. If you try it, make your own copy of the library first and <a class="link" href="https://github.com/frankymade/DJSync/issues/new?template=problem.yml">say how it went</a>.</p></div>
+        <div><h3>What if something goes wrong?</h3><p>Open History and choose Restore to take a sync back. Then <a class="link" href="https://github.com/frankymade/DJSync/issues/new?template=problem.yml">report the problem</a>, so it can be fixed.</p></div>
         <div><h3>Is there a Mac version?</h3><p>No. DJSync runs on Windows only.</p></div>
       </div>
     </div>

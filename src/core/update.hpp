@@ -9,6 +9,8 @@
 namespace djsync {
 
 inline const std::string kProject = "https://github.com/frankymade/DJSync", kReleases = kProject + "/releases";
+// The form for a problem, with nothing filled in but the version.
+inline std::string problem_page(const std::string& version) { return kProject + "/issues/new?template=problem.yml&version=" + version; }
 
 struct UpdateError : std::runtime_error {
     explicit UpdateError(const std::string& what, bool by_hand = false) : std::runtime_error(what), by_hand(by_hand) {}

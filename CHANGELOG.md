@@ -2,6 +2,10 @@
 
 Each version has a part here. Its text becomes the page that **What's new** opens in DJSync.
 
+## 0.1.5
+
+- Something not working? Click the logo and choose **Report a problem**. It opens a short form on GitHub, with your version filled in.
+
 ## 0.1.4
 
 - Comments from Serato now go to rekordbox in the same sync, with the same backup and undo. A comment you typed in rekordbox yourself is never replaced.

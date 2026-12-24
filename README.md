@@ -76,7 +76,7 @@ Restoring is itself listed in History, so you can undo that too.
 
 | | Read and written |
 | --- | --- |
-| Programs | Serato DJ Pro 5.0.0 and rekordbox 6.8.5 are the versions it was checked with |
+| Programs | Checked with Serato DJ Pro 5.0.0 and rekordbox 6.8.5. **Not tested with rekordbox 7 yet** |
 | Cues | Hot cues on pads A to H: position, name and color |
 | Comments | From Serato to rekordbox |
 | Files | MP3, WAV, AIFF, FLAC, and M4A with AAC at 44.1 kHz |
@@ -93,6 +93,12 @@ If DJSync meets a rekordbox library or a file it does not know, it leaves it alo
 - Tracks have to be in your rekordbox collection. For the ones that are not, DJSync can export an XML file to import in rekordbox.
 - rekordbox has 16 cue colors. A Serato color becomes the closest one.
 - Libraries that use rekordbox Cloud Library Sync are not written.
+
+## Something not working?
+
+[Report a problem](https://github.com/frankymade/DJSync/issues/new?template=problem.yml). It is a short form. Say which rekordbox version you have, and the file type if it is about certain tracks.
+
+If you try DJSync with rekordbox 7, make your own copy of the library first, and please say how it went, also if everything worked.
 
 ## Build
 
