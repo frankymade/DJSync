@@ -43,8 +43,19 @@ void App::go(Page p, bool animate) {
     if (last_ == Page::setup && setup.step == Preview::reading) backend->stop_preview();
 }
 void App::open(int64_t folder, bool animate) { open_ = folder; go(Page::library, animate); }
-void App::ask(Dialog d) { dialog_ = std::move(d); asking_ = focus_dialog_ = true; }
-void App::toast(const std::string& s, const char* action, std::function<void()> run) { toast_ = s; toast_action_ = action; toast_run_ = std::move(run); toast_until_ = anim::now() + time::toast; }
+void App::ask(Dialog d) {
+    if (asking_ && !(d.folder && d.folder == dialog_.folder)) {
+        std::erase_if(questions_, [&](auto& q) { return d.folder && q.folder == d.folder; });
+        questions_.push_back(std::move(d));
+        return;
+    }
+    dialog_ = std::move(d);
+    asking_ = focus_dialog_ = true;
+}
+void App::toast(const std::string& s, const char* action, std::function<void()> run) {
+    if (!visible_) { unseen_ = {s, action, std::move(run)}; return; } // the flyout shows it
+    toast_ = s; toast_action_ = action; toast_run_ = std::move(run); toast_until_ = anim::now() + time::toast;
+}
 
 int App::waiting_cues() const {
     int n = 0;
@@ -126,7 +137,7 @@ void App::dialog(ImRect r) {
     if (dialog_.items.size() > shown) text(d, fonts.regular, type::body, x, y + line / 2, color::muted, "and " + number(int(dialog_.items.size() - shown)) + " more", tw);
     // The safe answer is the one Enter gives.
     const float by = p.y + h - pad - c, yw = button_width(dialog_.confirm.c_str()), nw = button_width(dialog_.cancel.c_str()), right = p.x + w - pad;
-    if (focus_dialog_) { ImGui::SetKeyboardFocusHere(); focus_dialog_ = false; }
+    if (focus_dialog_) { ImGui::SetKeyboardFocusHere(dialog_.prefer_yes ? 1 : 0); focus_dialog_ = false; }
     const bool no = button("no", {right - yw - px(size::gap) - nw, by, right - yw - px(size::gap), by + c}, dialog_.cancel.c_str(), nullptr, Look::quiet);
     const bool yes = button("yes", {right - yw, by, right, by + c}, dialog_.confirm.c_str(), nullptr, Look::primary);
     end(g, in, {}, reduced_motion ? 1.0f : ImLerp(size::dialog_from, 1.0f, in), r.GetCenter());
@@ -134,6 +145,8 @@ void App::dialog(ImRect r) {
         asking_ = false;
         focus_page_ = true;
         if (yes && dialog_.yes) dialog_.yes();
+        if (no && dialog_.no) dialog_.no();
+        if (!asking_ && !questions_.empty()) { Dialog next = std::move(questions_.front()); questions_.pop_front(); ask(std::move(next)); }
     }
     ImGui::End();
 }
@@ -192,10 +205,8 @@ void App::overlay() {
 }
 
 void App::frame() {
-    if (backend) backend->pump();
-    reduced_motion = settings.motion == Motion::reduced || (settings.motion == Motion::windows && windows_reduces_motion);
+    update(true);
     if (page_ == Page::library && !find(open_)) go(Page::libraries, false);
-    for (auto& f : folders) { f->primary = settings.primary; f->tick(page_ == Page::library && f->lib.id == open_); }
 
     const ImVec2 full = ImGui::GetIO().DisplaySize;
     const float top = px(size::title_bar);
@@ -216,7 +227,7 @@ void App::frame() {
     ImGui::PushID(int(page_));
     ImGui::PushClipRect(body.Min, body.Max, true);
     Group g = group();
-    if (!fatal.empty()) message(body, icon::warning, "DJSync cannot start", fatal, "Close DJSync", [] { shell.close = true; });
+    if (!fatal.empty()) message(body, icon::warning, "DJSync cannot start", fatal, "Close DJSync", [] { shell.quit = true; });
     else switch (page_) {
     case Page::libraries: libraries(body); break;
     case Page::library: find(open_)->draw(body); break;

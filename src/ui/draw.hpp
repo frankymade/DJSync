@@ -41,7 +41,9 @@ bool toggle(const char* id, ImVec2 right_middle, bool on);
 void caption_icon(ImDrawList* d, int which, ImVec2 middle, ImU32 c); // 0 minimize, 1 maximize, 2 restore, 3 close
 void tooltip(ImVec2 anchor, std::string_view s, float alpha = 1); // centered above `anchor`
 
-struct MenuItem { const char *label, *glyph; bool enabled = true; };
+struct MenuItem { const char *label, *glyph; /* may be null */ bool enabled = true; };
+ImVec2 menu_size(int items);
+int menu_plate(ImVec2 top_left, const MenuItem* items, int n);           // only its picture and its clicks: the item chosen, or -1
 void open_menu(const char* id);
 int menu(const char* id, ImVec2 top_right, const MenuItem* items, int n); // the item chosen, or -1
 bool by_keyboard();                                                       // the last click came from a key: do not animate

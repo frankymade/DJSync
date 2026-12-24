@@ -130,7 +130,7 @@ void SampleBackend::choose(const std::string& file, uint8_t, Program winner) {
         t.state = State::pending;
     }
 }
-void SampleBackend::sync(int64_t folder, bool, const std::string&) {
+void SampleBackend::sync(int64_t folder, bool, const std::string&, bool) {
     LibraryView* v = app_.find(folder);
     Run r{folder, {}, 0, 0.35f};
     for (auto t : v->lib.tracks) {

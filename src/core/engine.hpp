@@ -7,6 +7,8 @@ namespace djsync {
 
 constexpr int kAskBeforeDeleting = 10; // a sync that would remove cues from more tracks than this asks first
 
+bool is_music(const std::filesystem::path& file); // by its name
+
 // One track as the screens show it.
 struct TrackView {
     std::filesystem::path file;

@@ -169,6 +169,38 @@ bool wait_for_exit(const wchar_t* exe, void* cancel) {
     }
 }
 
+static std::wstring startup_command() {
+    std::wstring p(32768, 0);
+    p.resize(GetModuleFileNameW(nullptr, p.data(), DWORD(p.size())));
+    return L"\"" + p + L"\" --tray";
+}
+static std::wstring run_key() { return startup_root + L"\\Run"; }
+static std::wstring approved_key() { return startup_root + L"\\Explorer\\StartupApproved\\Run"; }
+bool starts_with_windows() {
+    wchar_t v[4096];
+    DWORD n = sizeof v;
+    if (RegGetValueW(HKEY_CURRENT_USER, run_key().c_str(), L"DJSync", RRF_RT_REG_SZ, nullptr, v, &n) != ERROR_SUCCESS) return false;
+    // Task Manager keeps its own switch: an odd first byte is off.
+    BYTE off[12]{};
+    n = sizeof off;
+    if (RegGetValueW(HKEY_CURRENT_USER, approved_key().c_str(), L"DJSync", RRF_RT_REG_BINARY, nullptr, off, &n) == ERROR_SUCCESS && off[0] & 1) return false;
+    // The exe was moved: Windows would look for it in the old place.
+    if (const std::wstring now = startup_command(); now != v) {
+        const std::wstring old(v), file = old.size() > 1 && old[0] == L'"' ? old.substr(1, old.find(L'"', 1) - 1) : old;
+        if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) RegSetKeyValueW(HKEY_CURRENT_USER, run_key().c_str(), L"DJSync", REG_SZ, now.c_str(), DWORD((now.size() + 1) * sizeof(wchar_t)));
+    }
+    return true;
+}
+void set_start_with_windows(bool on) {
+    LSTATUS r;
+    if (on) {
+        const std::wstring c = startup_command();
+        r = RegSetKeyValueW(HKEY_CURRENT_USER, run_key().c_str(), L"DJSync", REG_SZ, c.c_str(), DWORD((c.size() + 1) * sizeof(wchar_t)));
+    } else r = RegDeleteKeyValueW(HKEY_CURRENT_USER, run_key().c_str(), L"DJSync");
+    if (r != ERROR_SUCCESS && !(r == ERROR_FILE_NOT_FOUND && !on)) throw std::runtime_error("Windows did not allow changing which programs start with it");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, approved_key().c_str(), L"DJSync");
+}
+
 static void random_bytes(uint8_t* p, size_t n) {
     if (BCryptGenRandom(nullptr, p, ULONG(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) throw std::runtime_error("no random numbers available");
 }

@@ -120,13 +120,13 @@ static ImFont* embedded(int id, float line_height, bool fallback) {
 }
 
 void load_fonts() {
-    pairs.clear();
     constexpr float inter = 1.21f, sora = 1.26f;
     fonts.regular = embedded(font_regular, inter, true);
     fonts.medium = embedded(font_medium, inter, true);
     fonts.semibold = embedded(font_semibold, inter, true);
     fonts.display = embedded(font_display, sora, true);
     fonts.icons = embedded(font_icons, 1, false);
+    for (ImFont* f : ImGui::GetIO().Fonts->Fonts) pairs.erase(f); // left from a font that lived at the same address
 }
 
 } // namespace ui

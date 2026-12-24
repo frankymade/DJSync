@@ -42,6 +42,7 @@ struct Library {
     std::string notice;               // something about the DJ programs the user should know
     bool notice_warns = false;
     bool queued = false;              // synced, but cues for rekordbox wait until it closes
+    int waiting = 0;                  // how many cues those are
 };
 struct Counts { int tracks = 0, to_sync = 0, conflicts = 0, skipped = 0, missing = 0, cues = 0; }; // `cues`: still to write
 
@@ -52,6 +53,9 @@ public:
     std::string stage;                // what is being done, while loading or syncing
     int done = 0, total = 0;
     float part = 0;                   // of all the work
+    struct Outcome { int cues = 0, conflicts = 0; bool stopped = false; };
+    std::optional<Outcome> outcome;   // of the sync that just ended
+    std::string held;                 // "34 tracks": the next sync would delete cues from so many, and waits for the user's yes
     Program primary = Program::serato;
     std::function<void()> on_sync, on_stop, on_retry, on_back, on_export;
     std::function<void(const Track&, Program)> on_choose;

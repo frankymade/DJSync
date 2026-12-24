@@ -202,34 +202,42 @@ bool toggle(const char* id, ImVec2 at, bool on) {
     return c.clicked;
 }
 
-void open_menu(const char* id) { ImGui::OpenPopup(id); }
-int menu(const char* id, ImVec2 at, const MenuItem* items, int n) {
-    if (!ImGui::IsPopupOpen(id)) return -1;
-    const float pad = px(size::menu_pad), rh = px(size::menu_row), w = px(size::menu_w), h = pad * 2 + rh * float(n), edge = px(size::gap);
-    const ImVec2 full = ImGui::GetIO().DisplaySize;
-    ImVec2 p(ImFloor(ImClamp(at.x - w, edge, full.x - w - edge)), ImFloor(at.y));
-    if (p.y + h > full.y - edge) p.y = ImFloor(full.y - edge - h);
-    ImGui::SetNextWindowPos(p);
-    ImGui::SetNextWindowSize({w, h});
-    int chosen = -1;
-    if (!ImGui::BeginPopup(id, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) return -1;
+ImVec2 menu_size(int n) { return {px(size::menu_w), px(size::menu_pad) * 2 + px(size::menu_row) * float(n)}; }
+int menu_plate(ImVec2 p, const MenuItem* items, int n) {
     ImDrawList* d = ImGui::GetWindowDrawList();
-    const float in = anim::enter(ImGui::GetID("in"), time::menu);
-    Group g = group();
-    ImGui::PushClipRect({0, 0}, full, false);
-    shadow(d, {p, p + ImVec2(w, h)}, radius::control, 1);
-    d->AddRectFilled(p, p + ImVec2(w, h), color::raised, px(radius::control));
-    d->AddRect(p, p + ImVec2(w, h), color::line_hover, px(radius::control), line_px(size::hairline));
+    const float pad = px(size::menu_pad), rh = px(size::menu_row);
+    const ImVec2 full = menu_size(n);
+    int chosen = -1;
+    shadow(d, {p, p + full}, radius::control, 1);
+    d->AddRectFilled(p, p + full, color::raised, px(radius::control));
+    d->AddRect(p, p + full, color::line_hover, px(radius::control), line_px(size::hairline));
     for (int i = 0; i < n; i++) {
-        ImRect r(p.x + pad, p.y + pad + rh * float(i), p.x + w - pad, p.y + pad + rh * float(i + 1));
+        ImRect r(p.x + pad, p.y + pad + rh * float(i), p.x + full.x - pad, p.y + pad + rh * float(i + 1));
         Hit c = hit(items[i].label, r, items[i].enabled);
         d->AddRectFilled(r.Min, r.Max, fade(color::row_selected, c.hover), px(radius::small));
         const ImU32 ink = items[i].enabled ? mix(color::soft, color::text, c.hover) : color::dim;
-        icon_at(d, items[i].glyph, r.Min.x + px(size::pad + size::half / 2), r.GetCenter().y, items[i].enabled ? mix(color::muted, color::text, c.hover) : color::dim, size::icon_small);
+        if (items[i].glyph) icon_at(d, items[i].glyph, r.Min.x + px(size::pad + size::half / 2), r.GetCenter().y, items[i].enabled ? mix(color::muted, color::text, c.hover) : color::dim, size::icon_small);
         text(d, fonts.regular, type::body, r.Min.x + px(size::wide + size::half), r.GetCenter().y, ink, items[i].label, r.GetWidth() - px(size::wide + size::pad));
         focus_ring(d, c, radius::small);
-        if (c.clicked) { chosen = i; ImGui::CloseCurrentPopup(); }
+        if (c.clicked) chosen = i;
     }
+    return chosen;
+}
+void open_menu(const char* id) { ImGui::OpenPopup(id); }
+int menu(const char* id, ImVec2 at, const MenuItem* items, int n) {
+    if (!ImGui::IsPopupOpen(id)) return -1;
+    const ImVec2 s = menu_size(n), full = ImGui::GetIO().DisplaySize;
+    const float edge = px(size::gap);
+    ImVec2 p(ImFloor(ImClamp(at.x - s.x, edge, full.x - s.x - edge)), ImFloor(at.y));
+    if (p.y + s.y > full.y - edge) p.y = ImFloor(full.y - edge - s.y);
+    ImGui::SetNextWindowPos(p);
+    ImGui::SetNextWindowSize(s);
+    if (!ImGui::BeginPopup(id, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) return -1;
+    const float in = anim::enter(ImGui::GetID("in"), time::menu);
+    Group g = group();
+    ImGui::PushClipRect({0, 0}, full, false);
+    const int chosen = menu_plate(p, items, n);
+    if (chosen >= 0) ImGui::CloseCurrentPopup();
     ImGui::PopClipRect();
     // It grows out of the button that opened it.
     end(g, in, {}, reduced_motion ? 1.0f : 0.97f + 0.03f * in, {at.x, p.y});

@@ -14,7 +14,7 @@ public:
 
     void pump() override {}
     void check(int64_t) override {}
-    void sync(int64_t folder, bool, const std::string&) override;
+    void sync(int64_t folder, bool, const std::string&, bool = false) override;
     void stop(int64_t folder) override;
     void preview(const std::string&) override { app_.setup.step = app::Preview::reading; }
     void stop_preview() override {}
@@ -31,6 +31,8 @@ public:
     void forget_rekordbox() override {}
     void open_folder(int64_t) override {}
     void open_backups() override {}
+    void look_again() override {}
+    void start_with_windows(bool on) override { app_.starts_with_windows = on; }
     void settings_changed() override {}
 
 private:

@@ -25,6 +25,7 @@ src/core/       no UI, no Win32 windows; everything here is testable from the co
   sync          three-way comparison; pure function from three states to a list of changes
   engine        runs a sync; owns DJSync's own database: agreed cues, conflicts, history
   journal       snapshots, restore, crash recovery
+  watch         tells when music or the rekordbox library changed
 src/cli/        djsync-cli: dumps, comparisons, database diff
 src/app/        Phase 3 on: window, D3D11, tray, screens
 src/ui/         Phase 3 on: theme, animation, widgets
@@ -108,6 +109,16 @@ Done. Setup, Libraries, Library detail, Conflicts, History and Settings run on t
 
 ### Phase 4: tray
 Flyout, menu, start with Windows, auto-sync.
+
+Done. DJSync keeps running next to the clock when its window is closed.
+
+- The window and the small window of the tray icon share one graphics device. It is released five seconds after the last use and made again when the mouse reaches the icon, so the flyout opens at once. Idle in the tray: no processor time, 23 MB.
+- Automatic sync never polls. `watch` reports a change once a folder has been quiet for four seconds, a check then looks for cues to write, and only that starts a sync. What could not be written is not tried again until something changes.
+- A sync from the tray never opens a question. A large deletion is held back and shown in the flyout with a button that opens it.
+- A second start brings up the first window. If the first one is just ending, the second takes over.
+- A database that another program holds for a moment is tried again for three seconds.
+- A backup is created in one step. One that was never finished held nothing and is cleared away at the next start.
+- For tests: `--data`, `--rekordbox`, `--startup-root` and `--rekordbox-process` keep a run away from the real library and the real startup list.
 
 ### Phase 5: loops and release
 Loops, final visual pass, clean Windows 10 and 11 runs, README, Actions workflow.

@@ -70,6 +70,10 @@ bool wait_for_exit(const wchar_t* exe, void* cancel);
 // Tests set this to stop or fail at a named point in a write.
 inline void (*fault_point)(const char* where) = nullptr;
 inline void step(const char* where) { if (fault_point) fault_point(where); }
+// DJSync in the list of programs Windows starts, in the tray. Off if the user switched it off in Task Manager.
+bool starts_with_windows();
+void set_start_with_windows(bool on);
+inline std::wstring startup_root = L"Software\\Microsoft\\Windows\\CurrentVersion"; // under HKEY_CURRENT_USER; tests use another place
 std::string new_uuid();
 uint32_t random_u32();
 std::string utc_now(bool iso);                    // "2026-12-24 04:03:07.545 +00:00", or with a T

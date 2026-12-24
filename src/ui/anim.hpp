@@ -16,7 +16,11 @@ float ease_out(float t);
 float ease_in_out(float t);
 
 namespace anim {
+struct State;                // each window has its own
+State* new_state();
+void use(State* s);
 void new_frame(float dt);
+void pass(float seconds);   // time that went by while nothing was drawn
 bool active();              // something is still moving: draw another frame
 void keep_moving();         // for motion kept outside this file
 float dt();

@@ -34,40 +34,47 @@ float ease_in_out(float t) { return bezier(t, 0.77f, 0, 0.175f, 1); }
 namespace anim {
 namespace {
 struct Value { float from = 0, target = 0, x = 0, left = 0; Spring s; int seen = 0; };
-std::unordered_map<ImGuiID, Value> values;
-float frame_dt = 0;
-double clock_ = 0;
-int frame = 0;
-bool moving = false;
-Value& find(ImGuiID id, float target) {
-    auto [it, fresh] = values.try_emplace(id);
+}
+struct State {
+    std::unordered_map<ImGuiID, Value> values;
+    float dt = 0;
+    double clock = 0;
+    int frame = 0;
+    bool moving = false;
+};
+static State first, *s = &first;
+State* new_state() { return new State; }
+void use(State* n) { s = n ? n : &first; }
+
+static Value& find(ImGuiID id, float target) {
+    auto [it, fresh] = s->values.try_emplace(id);
     Value& v = it->second;
     // Something that was off screen has no motion to continue.
-    if (fresh || v.seen < frame - 1) { v = {}; v.from = v.target = v.x = v.s.x = v.s.target = target; }
-    v.seen = frame;
+    if (fresh || v.seen < s->frame - 1) { v = {}; v.from = v.target = v.x = v.s.x = v.s.target = target; }
+    v.seen = s->frame;
     return v;
 }
-}
 void new_frame(float dt) {
-    frame_dt = ImMin(dt, 0.1f);
-    clock_ += frame_dt;
-    moving = false;
-    if (++frame % 600 == 0) std::erase_if(values, [](auto& p) { return p.second.seen < frame - 1; });
+    s->dt = ImMin(dt, 0.1f);
+    s->clock += s->dt;
+    s->moving = false;
+    if (++s->frame % 600 == 0) std::erase_if(s->values, [](auto& p) { return p.second.seen < s->frame - 1; });
 }
-bool active() { return moving; }
-void keep_moving() { moving = true; }
-bool known(ImGuiID id) { auto it = values.find(id); return it != values.end() && it->second.seen >= frame - 1; }
-bool moving_now(ImGuiID id) { auto it = values.find(id); return it != values.end() && it->second.seen >= frame - 1 && it->second.s.moving(); }
-float dt() { return frame_dt; }
-double now() { return clock_; }
+void pass(float seconds) { new_frame(0); s->clock += seconds; }
+bool active() { return s->moving; }
+void keep_moving() { s->moving = true; }
+bool known(ImGuiID id) { auto it = s->values.find(id); return it != s->values.end() && it->second.seen >= s->frame - 1; }
+bool moving_now(ImGuiID id) { auto it = s->values.find(id); return it != s->values.end() && it->second.seen >= s->frame - 1 && it->second.s.moving(); }
+float dt() { return s->dt; }
+double now() { return s->clock; }
 
 float to(ImGuiID id, float target, float seconds) {
     Value& v = find(id, target);
     if (v.target != target) { v.from = v.x; v.target = target; v.left = 1; }
     if (v.left > 0) {
-        v.left = ImMax(0.0f, v.left - frame_dt / seconds);
+        v.left = ImMax(0.0f, v.left - s->dt / seconds);
         v.x = v.target + (v.from - v.target) * (1 - ease_out(1 - v.left));
-        moving |= v.left > 0;
+        s->moving |= v.left > 0;
     }
     return v.x;
 }
@@ -76,7 +83,7 @@ float spring(ImGuiID id, float target, float seconds, float bounce) {
     Value& v = find(id, target);
     v.s.target = target;
     if (reduced_motion) { v.s.x = target; v.s.v = 0; }
-    else if (v.s.moving()) { v.s.step(frame_dt, seconds, bounce); moving = true; }
+    else if (v.s.moving()) { v.s.step(s->dt, seconds, bounce); s->moving = true; }
     return v.s.x;
 }
 void jump(ImGuiID id, float value) { Value& v = find(id, value); v.s = {value, 0, value}; v.x = v.from = v.target = value; v.left = 0; }

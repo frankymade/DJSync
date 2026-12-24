@@ -1,5 +1,6 @@
 #pragma once
 #include "app/library_view.hpp"
+#include "ui/window.hpp"
 #include <map>
 #include <memory>
 
@@ -35,11 +36,16 @@ struct Settings {
     Program primary = Program::serato;
     Motion motion = Motion::windows;
     bool frame_times = false;
+    bool auto_sync = false;
+    bool keep_in_tray = true;         // when the window is closed
+    bool knows_tray = false;          // has been told about that
 };
 struct Dialog {
     std::string title, body, confirm, cancel = "Cancel";
     std::vector<std::string> items;
-    std::function<void()> yes;
+    std::function<void()> yes, no;    // `no`: only for its button, not for Escape
+    bool prefer_yes = false;          // Enter gives this answer
+    int64_t folder = 0;               // a newer question about the same folder replaces this one
 };
 
 // Does the work. Nothing here may take time: the answers arrive in the App later.
@@ -48,7 +54,7 @@ public:
     virtual ~Backend() = default;
     virtual void pump() = 0;          // on every frame: hand over what is finished
     virtual void check(int64_t folder) = 0;
-    virtual void sync(int64_t folder, bool allow_deletes, const std::string& only_file) = 0;
+    virtual void sync(int64_t folder, bool allow_deletes, const std::string& only_file, bool quiet = false) = 0; // `quiet`: from the tray, so it must not open a question
     virtual void stop(int64_t folder) = 0;
     virtual void preview(const std::string& folder) = 0;
     virtual void stop_preview() = 0;
@@ -65,6 +71,8 @@ public:
     virtual void forget_rekordbox() = 0; // use the one rekordbox itself uses
     virtual void open_folder(int64_t folder) = 0;
     virtual void open_backups() = 0;
+    virtual void look_again() = 0;    // the user is back: see what changed in all folders
+    virtual void start_with_windows(bool on) = 0;
     virtual void settings_changed() = 0;
 };
 
@@ -81,16 +89,28 @@ public:
     bool restoring = false;
     std::string fatal;                // DJSync cannot work at all
     std::string note;                 // shown above the libraries until it is closed
+    bool starts_with_windows = false;
 
-    void frame();
+    void frame();                     // draws the window
+    void update(bool visible);        // takes over finished work; part of `frame`, and all there is while the window is hidden
+    // The small window above the tray icon.
+    void popup(ui::Popup p, ImRect area, bool from_top);
+    ImVec2 popup_size(ui::Popup p) const;
+    void popup_opened(ui::Popup p, bool keyboard);
+    std::string tray_text() const;
+    bool needs_user() const;          // only they can decide what happens next
+    void closing();                   // the window's close button
+    void sync_libraries();            // the tray's one click: every library, no questions
     void go(Page p, bool animate = true);
     void open(int64_t folder, bool animate = true);
     void ask(Dialog d);
+    void ask_held(LibraryView& f);   // about a sync that would delete many cues
     void toast(const std::string& text, const char* action = nullptr, std::function<void()> run = {});
     LibraryView* find(int64_t folder);
     LibraryView& add_view(int64_t folder);
     Page page() const { return page_; }
     bool dialog_open() const { return asking_; }
+    bool syncing() const;
 
 private:
     void libraries(ImRect r);
@@ -106,6 +126,10 @@ private:
     void overlay();
     void hello(ImRect r);
     void sync_all();
+    void flyout(ImRect area, bool from_top);
+    void show(Page p, int64_t folder = 0); // brings the window up at this screen
+    struct Point { const char* glyph; bool warns; std::string title, text; const char* action = nullptr; std::function<void()> run; };
+    std::vector<Point> points() const; // what the flyout has to say, the most important first
     int waiting_cues() const;         // that a click on Sync would write
 
     Page page_ = Page::libraries, last_ = Page::libraries;
@@ -113,12 +137,20 @@ private:
     double entered_ = -1;
     float from_ = 0;                  // the side a screen comes from
     Dialog dialog_;
+    bool visible_ = false;            // can the user see the window
+    std::deque<Dialog> questions_;    // after this one
     bool asking_ = false, focus_dialog_ = false, focus_page_ = false;
     std::string toast_;
     const char* toast_action_ = nullptr;
     std::function<void()> toast_run_;
     double toast_until_ = 0;
     int setup_list_ = 0;
+    std::vector<int64_t> batch_;      // the folders of the sync that runs now
+    float batch_part_ = 0;
+    struct { int cues = 0; bool stopped = false; } last_sync_;
+    int new_conflicts_ = 0;           // settled by a sync, and not looked at yet
+    struct { std::string text; const char* action = nullptr; std::function<void()> run; } unseen_; // a message that came while the window was hidden
+    bool popup_focus_ = false;
     ui::Scroller scroll_libraries_, scroll_setup_, scroll_conflicts_, scroll_history_, scroll_settings_;
 };
 

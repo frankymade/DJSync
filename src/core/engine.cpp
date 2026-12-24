@@ -74,6 +74,12 @@ Slots slots_of(const std::vector<HotCue>& v) {
     return s;
 }
 
+std::wstring extension(const fs::path& p) {
+    std::wstring x = p.extension().wstring();
+    for (wchar_t& c : x) c = wchar_t(towlower(c));
+    return x;
+}
+
 std::vector<Track> list_music(const fs::path& folder) {
     std::error_code e;
     if (!fs::is_directory(long_path(folder), e)) throw std::runtime_error("the folder " + utf8(folder) + " is not there. If it is on an external drive, plug it in");
@@ -82,11 +88,9 @@ std::vector<Track> list_music(const fs::path& folder) {
     try {
     for (auto it = fs::recursive_directory_iterator(long_path(folder), fs::directory_options::skip_permission_denied); it != fs::recursive_directory_iterator(); ++it) {
         if (!it->is_regular_file(e)) continue;
-        std::wstring p = it->path().wstring(), x = it->path().extension().wstring();
-        for (wchar_t& c : x) c = wchar_t(towlower(c));
-        if (x == kTempSuffix) { temps.push_back(it->path()); continue; }
-        if (x != L".mp3" && x != L".wav" && x != L".aif" && x != L".aiff" && x != L".flac" && x != L".m4a" && x != L".ogg") continue;
-        if (it->path().filename().wstring().rfind(L"._", 0) == 0) continue; // macOS side files
+        std::wstring p = it->path().wstring();
+        if (extension(it->path()) == kTempSuffix) { temps.push_back(it->path()); continue; }
+        if (!is_music(it->path())) continue;
         p = p.rfind(L"\\\\?\\UNC\\", 0) == 0 ? L"\\\\" + p.substr(8) : p.substr(4);
         Track t;
         t.file = p;
@@ -153,6 +157,12 @@ Engine::Engine(fs::path data, fs::path rb) : data_(std::move(data)), rb_(std::mo
         repairs_ = recover(data_ / "snapshots");
     } catch (...) { CloseHandle(lock_); throw; }
 }
+bool is_music(const fs::path& p) {
+    const std::wstring x = extension(p);
+    if (x != L".mp3" && x != L".wav" && x != L".aif" && x != L".aiff" && x != L".flac" && x != L".m4a" && x != L".ogg") return false;
+    return p.filename().wstring().rfind(L"._", 0) != 0; // macOS side files
+}
+
 Engine::~Engine() { CloseHandle(lock_); }
 
 SyncReport Engine::sync(const fs::path& folder, const SyncOptions& o) {

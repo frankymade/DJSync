@@ -52,6 +52,7 @@ static void set_state(const ImDrawList*, const ImDrawCmd*) {
     r->DeviceContext->PSSetShader(made.shader.Get(), nullptr, 0);
     r->DeviceContext->OMSetBlendState(made.blend.Get(), none, 0xffffffff);
 }
+void release_text() { made = {}; }
 void smooth_text() { ImGui::GetBackgroundDrawList()->AddCallback(set_state, nullptr); }
 
 } // namespace ui

@@ -29,6 +29,8 @@ struct Stage {
     LibraryView& view;
     FILE* film = nullptr;
     int films_every = 1, n = 0;
+    std::function<void()> draw = [this] { app.frame(); }; // or one of the small windows of the tray icon
+    ImU32 back = ui::color::canvas;
 
     Stage(int lw, int lh, float s, int tracks) : w(int(lw * s)), h(int(lh * s)), view(backend.add("House", "D:\\Music\\House", tracks)) {
         ui::scale = s;
@@ -55,9 +57,9 @@ struct Stage {
         ui::anim::new_frame(dt);
         ui::smooth_text();
         backend.step(dt);
-        app.frame();
+        draw();
         ImGui::Render();
-        ImVec4 c = ImGui::ColorConvertU32ToFloat4(ui::color::canvas);
+        ImVec4 c = ImGui::ColorConvertU32ToFloat4(back);
         ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
         ctx->ClearRenderTargetView(rtv.Get(), &c.x);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
@@ -194,6 +196,33 @@ int main(int argc, char** argv) {
         shot(p + "small-setup", 960, 620, k, 0, setup([](Stage& s) { s.app.setup.folder = "D:\\Music\\House"; }));
         shot(p + "small-preview", 960, 620, k, 0, setup([](Stage& s) { s.backend.fill_preview(s.app); }));
     }
+    // The flyout and the menu of the tray icon, over a dark and a light desktop.
+    using ui::Popup;
+    for (float k : {1.0f, 1.5f, 2.0f}) for (bool light : {false, true}) {
+        const std::string p = "tray-" + std::to_string(int(k * 100)) + (light ? "-light-" : "-dark-");
+        auto tray = [&](const char* name, Popup what, int tracks, auto&& more) {
+            const float edge = ui::size::flyout_shadow * 2;
+            const int w = int((what == Popup::menu ? ui::size::menu_w : ui::size::flyout_w) + edge), h = int((what == Popup::menu ? ui::size::menu_pad * 2 + ui::size::menu_row * 4 : ui::size::flyout_h) + edge);
+            shot(p + name, w, h, k, tracks, [&, what](Stage& s) {
+                s.app.started = true;
+                s.back = light ? IM_COL32(236, 236, 240, 255) : IM_COL32(34, 40, 52, 255);
+                s.draw = [&s, what] { s.app.update(false); s.app.popup(what, {0, 0, float(s.w), float(s.h)}, false); };
+                more(s);
+                settle(s);
+            });
+        };
+        auto quiet = [](Stage& s) { for (auto& t : s.view.lib.tracks) { t.to_serato = t.to_rekordbox = t.conflict = 0; t.state = State::synced; } s.view.changed(); s.view.phase = Phase::done; };
+        tray("menu", Popup::menu, 90, [&](Stage& s) { quiet(s); s.app.starts_with_windows = true; s.mouse(60, 60); });
+        tray("synced", Popup::flyout, 90, quiet);
+        tray("to-sync", Popup::flyout, 1248, [](Stage&) {});
+        tray("syncing", Popup::flyout, 1248, [&](Stage& s) { settle(s); s.view.on_sync(); });
+        tray("none", Popup::flyout, 0, [](Stage& s) { s.app.folders.clear(); });
+        tray("waiting", Popup::flyout, 90, [&](Stage& s) { quiet(s); s.view.lib.queued = true; s.view.lib.waiting = 6; });
+        tray("fatal", Popup::flyout, 0, [](Stage& s) { s.app.fatal = "This data was saved by a newer version of DJSync."; });
+        tray("everything", Popup::flyout, 1248, [&](Stage& s) { world(s); s.view.held = "34 tracks"; s.view.lib.queued = true; s.view.lib.waiting = 12; s.view.lib.notice = "This rekordbox library has a layout that DJSync does not know. It is only read, never changed."; s.view.lib.notice_warns = true; s.app.toast("2 tracks could not be written.", "Show"); });
+    }
+    shot("libraries-held", 1280, 840, 1, 1248, [&](Stage& s) { world(s); s.view.held = "34 tracks"; s.app.go(Page::libraries, false); settle(s); });
+    shot("closing", 1280, 840, 1, 1248, [&](Stage& s) { world(s); s.app.closing(); settle(s); });
     shot("large", 2560, 1400, 1, 5000, chosen);
     shot("large-libraries", 2560, 1400, 1, 1248, page(Page::libraries));
     shot("large-history", 2560, 1400, 1, 1248, page(Page::history));

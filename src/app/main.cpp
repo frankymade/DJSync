@@ -1,4 +1,5 @@
 #include "app/worker.hpp"
+#include "core/library.hpp"
 #include <Windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -11,40 +12,71 @@ static bool supported_windows() {
     return q && q(&v) == 0 && (v.dwMajorVersion > 10 || (v.dwMajorVersion == 10 && v.dwBuildNumber >= 17763));
 }
 
-// DJSync.exe [--data <folder>] [--rekordbox <master.db>] [--frame-log <file>]
+// DJSync.exe [--tray] [--data <folder>] [--rekordbox <master.db>] [--frame-log <file>] [--startup-root <registry key>] [--rekordbox-process <name.exe>]
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!supported_windows()) {
         MessageBoxW(nullptr, L"DJSync needs Windows 10 (version 1809 or later) or Windows 11.", L"DJSync", MB_ICONINFORMATION);
         return 1;
     }
     std::filesystem::path data, rekordbox, frame_log;
+    bool in_tray = false;
     int n = 0;
     wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
-    for (int i = 1; i + 1 < n; i += 2) {
+    for (int i = 1; i < n; i++) {
         const std::wstring_view k = a[i];
-        if (k == L"--data") data = a[i + 1]; else if (k == L"--rekordbox") rekordbox = a[i + 1]; else if (k == L"--frame-log") frame_log = a[i + 1];
+        if (k == L"--tray") { in_tray = true; continue; }
+        if (i + 1 == n) break;
+        if (k == L"--data") data = a[++i]; else if (k == L"--rekordbox") rekordbox = a[++i]; else if (k == L"--frame-log") frame_log = a[++i]; else if (k == L"--startup-root") djsync::startup_root = a[++i]; else if (k == L"--rekordbox-process") { static std::wstring name; name = a[++i]; djsync::rekordbox_exe = name.c_str(); }
     }
     LocalFree(a);
     if (data.empty()) {
-        if (HWND other = FindWindowW(L"DJSyncWindow", nullptr)) { // already running: show that window
-            if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
-            SetForegroundWindow(other);
-            return 0;
-        }
         PWSTR p = nullptr;
         if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) return 1;
         data = std::filesystem::path(p) / "DJSync";
         CoTaskMemFree(p);
     }
+    // One DJSync per data folder. A second start only brings up the window of the first.
+    const std::string id = djsync::path_key(data);
+    djsync::Sha256 h;
+    h.add(id);
+    const std::string name = djsync::hex(h.done()).substr(0, 32);
+    const std::wstring title = L"DJSync " + std::wstring(name.begin(), name.end());
+    HANDLE only = CreateMutexW(nullptr, FALSE, (L"Local\\" + title).c_str());
+    bool first = !only;
+    for (int i = 0; i < 300 && !first; i++) {
+        const DWORD r = WaitForSingleObject(only, 50);
+        if (r != WAIT_TIMEOUT) { first = true; break; } // also when the other one ends right now: then this one takes over
+        for (HWND w = nullptr; !in_tray && (w = FindWindowExW(nullptr, w, ui::kWindowClass, nullptr)) != nullptr;) {
+            if (!GetPropW(w, title.c_str())) continue;
+            DWORD process = 0;
+            DWORD_PTR shown = 0;
+            GetWindowThreadProcessId(w, &process);
+            AllowSetForegroundWindow(process);
+            if (SendMessageTimeoutW(w, RegisterWindowMessageW(ui::kShowMessage), 0, 0, SMTO_ABORTIFHUNG, 5000, &shown) && shown) return 0;
+        }
+    }
+    if (!first) return 0;
     std::vector<float> log;
     app::App app;
     app::Worker worker(app, data, rekordbox);
-    const int r = ui::run_window(L"DJSync", worker.place, [&] {
+    ui::Host host;
+    host.title = L"DJSync";
+    host.mark = title;
+    host.frame = [&] {
         app.frame();
         const auto& f = ui::frame_times;
         const int last = (f.at + IM_ARRAYSIZE(f.interval) - 1) % IM_ARRAYSIZE(f.interval);
         if (!frame_log.empty()) { log.push_back(f.interval[f.at] * 1000); log.push_back(f.work[last] * 1000); log.push_back(float(app.folders.empty() ? 0 : app.folders[0]->phase == app::Phase::syncing)); log.push_back(float(f.missed)); }
-    });
+    };
+    host.unseen = [&] { app.update(false); };
+    host.tray = [&] { return ui::TrayState{app.tray_text(), app.needs_user()}; };
+    host.popup_size = [&](ui::Popup p) { return app.popup_size(p); };
+    host.popup_opened = [&](ui::Popup p, bool keyboard) { app.popup_opened(p, keyboard); };
+    host.popup = [&](ui::Popup p, ImRect r, bool from_top) { app.popup(p, r, from_top); };
+    host.closing = [&] { app.closing(); };
+    host.ending = [&] { worker.shut_down(); };
+    host.drives_changed = [&] { worker.drives_changed(); };
+    const int r = ui::run_window(host, worker.place, in_tray);
     if (!frame_log.empty()) {
         std::ofstream o(frame_log);
         for (size_t i = 0; i + 3 < log.size(); i += 4) o << log[i] << "," << log[i + 1] << "," << log[i + 2] << "," << log[i + 3] << "\n";

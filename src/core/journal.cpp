@@ -1,4 +1,5 @@
 #include "core/journal.hpp"
+#include <Windows.h>
 #include <algorithm>
 #include <set>
 
@@ -41,10 +42,13 @@ Snapshot Snapshot::create(const fs::path& root) {
     fs::path dir = root / name;
     for (int i = 2; !fs::create_directory(dir); i++) dir = root / (name + "_" + std::to_string(i));
     Db d = Db::open_own(dir / "snapshot.db");
+    d.exec("BEGIN");
     d.exec("CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, done INTEGER, before TEXT, after TEXT, has1 INTEGER, has2 INTEGER, new1 INTEGER, new2 INTEGER, "
            "undo BLOB, old_markers1 BLOB, old_markers2 BLOB, new_markers1 BLOB, new_markers2 BLOB)");
     d.exec("CREATE TABLE rekordbox (path TEXT, done INTEGER, before TEXT, after TEXT)");
     d.exec("CREATE TABLE old_cues (content_id TEXT, slot INTEGER, ms INTEGER, color INTEGER, name TEXT)"); // ms NULL: the pad was empty
+    step("backup half made");
+    d.exec("COMMIT");
     return Snapshot(dir, std::move(d));
 }
 
@@ -66,16 +70,28 @@ std::optional<FileChange> Snapshot::write_tags(const fs::path& file, const serat
     return c;
 }
 
+// A virus scanner or a helper of rekordbox may hold the database for a moment, above all right after rekordbox closed.
+template <class F>
+static void patiently(F f) {
+    for (int tries = 10;; tries--) {
+        try { return f(); } catch (const FileError& e) { if (!tries || !e.in_use()) throw; }
+        Sleep(300);
+    }
+}
+
 std::vector<RbResult> Snapshot::write_rekordbox(const fs::path& db, const std::vector<RbTrackEdit>& tracks, const Tick& tick) {
     if (process_running(rekordbox_exe)) throw std::runtime_error("rekordbox is open. Close it, then try again");
-    const std::string before = database_state(db);
+    std::string before;
     fs::path backup = dir_ / "rekordbox", work = dir_ / "work";
     fs::create_directory(backup);
     fs::remove_all(work);
     fs::create_directory(work);
     struct Cleanup { const fs::path& w; ~Cleanup() { std::error_code e; fs::remove_all(w, e); } } clean{work};
-    copy_database(db, backup);
-    copy_database(db, work);
+    patiently([&] {
+        before = database_state(db);
+        copy_database(db, backup);
+        copy_database(db, work);
+    });
     if (database_state(backup / db.filename()) != before || database_state(work / db.filename()) != before) throw std::runtime_error("the rekordbox database changed while it was being backed up. Try again");
     std::vector<Db::Args> old;
     {
@@ -99,7 +115,7 @@ std::vector<RbResult> Snapshot::write_rekordbox(const fs::path& db, const std::v
     db_.exec("COMMIT");
     db_.exec("INSERT INTO rekordbox VALUES (?,0,?,?)", {utf8(fs::absolute(db)), before, database_state(work / db.filename())});
     step("database recorded");
-    swap_database(db, work / db.filename(), before);
+    patiently([&] { swap_database(db, work / db.filename(), before); });
     db_.exec("UPDATE rekordbox SET done=1");
     return result;
 }
@@ -148,7 +164,7 @@ Snapshot::Restored Snapshot::restore(Snapshot& undo) const {
                 fs::create_directory(keep);
                 copy_database(db, keep);
                 undo.db_.exec("INSERT INTO rekordbox VALUES (?,0,?,?)", {*r[0], now, *r[1]});
-                swap_database(db, dir_ / "rekordbox" / db.filename(), now);
+                patiently([&] { swap_database(db, dir_ / "rekordbox" / db.filename(), now); });
                 undo.db_.exec("UPDATE rekordbox SET done=1");
             } else {
                 // rekordbox has been used since. Putting the old database back would lose that work, so restore only the cues.
@@ -190,11 +206,14 @@ static bool settle(const fs::path& p, const std::string& was, const std::string&
 
 std::vector<std::string> recover(const fs::path& root) {
     std::vector<std::string> out;
+    std::vector<fs::path> unfinished;
     for (auto& dir : list_snapshots(root)) {
         std::error_code e;
         fs::remove_all(dir / "work", e);
         try {
             Snapshot s = Snapshot::open(dir);
+            // Its last table is made before anything is written. Without it, DJSync ended while making this backup, and it holds nothing.
+            if (s.db().query("SELECT 1 FROM sqlite_master WHERE name='old_cues'").empty()) { unfinished.push_back(dir); continue; }
             auto each = [&](const char* table, auto state, auto sound) {
                 for (auto& r : s.db().query(std::string("SELECT rowid, path, before, after FROM ") + table + " WHERE done=0")) {
                     fs::path p = from_utf8(*r[1]);
@@ -222,6 +241,11 @@ std::vector<std::string> recover(const fs::path& root) {
                      return good;
                  });
         } catch (const std::exception& x) { out.push_back("backup " + utf8(dir.filename()) + ": " + x.what()); }
+    }
+    for (auto& dir : unfinished) {
+        std::error_code e;
+        for (const char* f : {"snapshot.db-journal", "snapshot.db-wal", "snapshot.db-shm", "snapshot.db"}) fs::remove(dir / f, e);
+        fs::remove(dir, e); // stays if there is anything else in it
     }
     return out;
 }

@@ -10,6 +10,8 @@ namespace app {
 using namespace djsync;
 namespace fs = std::filesystem;
 
+constexpr int kQuiet = 4000; // ms without a change before an automatic sync
+
 namespace {
 fs::path wide(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 std::string folder_name(const fs::path& p) { std::string s = utf8(p.filename()); return s.empty() ? utf8(p) : s; }
@@ -63,11 +65,15 @@ Worker::Worker(App& app, fs::path data, fs::path rekordbox) : app_(app), data_(s
     load();
     start_with_ = !given_.empty() ? given_ : wide(chosen_);
     primary_ = app_.settings.primary;
+    auto_ = app_.settings.auto_sync;
+    app_.starts_with_windows = starts_with_windows();
     leave_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     add({Kind::quick, 0, nullptr, [this](const Job&) { start(); }});
     thread_ = std::thread([this] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); loop(); });
 }
-Worker::~Worker() {
+Worker::~Worker() { shut_down(); CloseHandle(leave_); }
+void Worker::shut_down() {
+    if (!thread_.joinable()) return;
     {
         std::lock_guard g(lock_);
         quit_ = true;
@@ -78,7 +84,6 @@ Worker::~Worker() {
     more_.notify_all();
     thread_.join();
     for (Watch* w : {&rekordbox_, &serato_}) if (w->thread.joinable()) w->thread.join();
-    CloseHandle(leave_);
     std::error_code e;
     if (fs::exists(data_, e)) std::ofstream(data_ / "settings.txt", std::ios::binary) << saved();
 }
@@ -115,6 +120,7 @@ void Worker::loop() {
             tell([this, s = sentence(e.what())] { app_.restoring = false; app_.toast(s); });
         }
     }
+    watcher_.reset();
     engine_.reset();
 }
 void Worker::tell(std::function<void()> f) {
@@ -132,7 +138,56 @@ void Worker::pump() {
     }
     for (auto& f : v) f();
     // Coming back from a DJ program: look for what changed there.
-    if (std::exchange(ui::shell.focused_now, false) && app_.started && ui::anim::now() - checked_ > 2) for (auto& f : app_.folders) if (f->phase != Phase::syncing && f->phase != Phase::loading) check(f->lib.id);
+    if (std::exchange(ui::shell.focused_now, false)) look_again();
+}
+void Worker::look_again() {
+    app_.starts_with_windows = starts_with_windows(); // Task Manager can change it too
+    if (app_.started && GetTickCount64() - checked_ > 2000) for (auto& f : app_.folders) if (f->phase == Phase::ready || f->phase == Phase::done) check(f->lib.id);
+}
+void Worker::start_with_windows(bool on) {
+    try { set_start_with_windows(on); } catch (const std::exception& e) { app_.toast(sentence(e.what())); }
+    app_.starts_with_windows = starts_with_windows();
+}
+
+// Automatic syncing. A change leads to a check, and only a check that finds something to write leads to a sync.
+void Worker::watch_folders() {
+    if (!auto_) { watcher_.reset(); return; }
+    std::vector<Watcher::Place> v;
+    for (auto& f : engine_->folders()) if (f.there) v.push_back({f.id, f.folder});
+    if (!engine_->rekordbox_db().empty()) v.push_back({0, engine_->rekordbox_db().parent_path(), false});
+    if (!watcher_) watcher_ = std::make_unique<Watcher>([this](int64_t id) { tell([this, id] { changed(id); }); }, kQuiet);
+    watcher_->set(std::move(v));
+}
+void Worker::changed(int64_t folder) {
+    for (auto& f : app_.folders) if (!folder || f->lib.id == folder) { due_.insert(f->lib.id); check(f->lib.id); }
+}
+void Worker::auto_sync(int64_t folder) {
+    auto* v = app_.find(folder);
+    if (!due_.erase(folder) || !v || !app_.settings.auto_sync || v->phase == Phase::unavailable) return;
+    std::string todo;
+    auto cues = [&](const Pads& p) { for (auto& c : p) todo += c ? std::to_string(c->at) + " " + std::to_string(c->color) + c->name + "|" : "|"; };
+    for (auto& t : v->lib.tracks) {
+        if (t.state == State::missing || t.state == State::blocked || !(t.to_serato || (t.to_rekordbox && !(v->lib.queued && t.state == State::waiting)))) continue;
+        todo += t.file + " " + std::to_string(t.to_serato) + " " + std::to_string(t.to_rekordbox) + " ";
+        cues(t.serato);
+        cues(t.rekordbox);
+    }
+    // What could not be written last time will not work now either. Trying it over and over would never end.
+    if (todo.empty() || tried_[folder] == todo) return;
+    tried_[folder] = std::move(todo);
+    sync(folder, false, "", true);
+}
+void Worker::drives_changed() {
+    add({Kind::quick, 0, nullptr, [this](const Job&) {
+        if (!engine_) return;
+        for (auto& f : engine_->folders()) tell([this, id = f.id, there = f.there || !f.moved_to.empty()] {
+            auto* v = app_.find(id);
+            if (!v || v->phase == Phase::syncing || there == (v->phase != Phase::unavailable)) return;
+            due_.insert(id); // what changed while it was away
+            check(id);
+        });
+        watch_folders();
+    }});
 }
 
 SyncOptions Worker::options(const Job& j) {
@@ -173,13 +228,13 @@ void Worker::start() {
         });
     }
     show_lists();
+    watch_folders();
     std::string repairs;
     for (auto& r : engine_->repairs()) repairs += (repairs.empty() ? "" : "\n") + sentence(r);
     tell([this, ids, repairs] {
         app_.started = true;
         app_.note = repairs;
-        checked_ = ui::anim::now();
-        for (int64_t id : ids) check(id);
+        for (int64_t id : ids) { due_.insert(id); check(id); } // also what changed while DJSync was closed
     });
 }
 
@@ -192,6 +247,7 @@ std::optional<SyncedFolder> Worker::folder_now(int64_t id) {
         tell([this, name = folder_name(f.folder), to = utf8(f.moved_to.root_name())] { app_.toast(name + " is on drive " + to + " now."); });
         f.folder = f.moved_to;
         f.there = true;
+        watch_folders();
         return f;
     }
     return {};
@@ -212,6 +268,7 @@ Library Worker::library(const SyncedFolder& f, const SyncReport& r, bool after_s
     else if (waiting && l.queued) l.notice = plural(waiting, "cue is", "cues are") + " waiting for rekordbox to close. DJSync adds them as soon as it does.";
     else if (waiting) l.notice = kRekordboxOpen;
     else if (after_sync && r.serato_open && r.to_serato) l.notice = kSeratoOpen;
+    l.waiting = waiting;
     if (waiting) wait_for_rekordbox();
     return l;
 }
@@ -239,7 +296,7 @@ void Worker::show_lists() {
 
 void Worker::check(int64_t folder) {
     if (auto* f = app_.find(folder)) { if (f->phase == Phase::unavailable) f->phase = Phase::loading; if (f->phase == Phase::loading) { f->stage.clear(); f->done = f->total = 0; f->part = 0; } }
-    checked_ = ui::anim::now();
+    checked_ = GetTickCount64();
     add({Kind::check, folder, nullptr, [this, folder](const Job& j) { check_now(j, folder); }});
 }
 void Worker::check_now(const Job& j, int64_t folder, bool synced) {
@@ -262,33 +319,36 @@ void Worker::check_now(const Job& j, int64_t folder, bool synced) {
     for (auto& v : r.views) for (int p = 0; p < 8; p++) if (v.conflict >> p & 1) { open.push_back(row(v, p, primary_)); open.back().folder = folder; }
     views_[folder] = std::move(r.views);
     show_lists();
-    tell([this, folder, synced, l = std::move(l)]() mutable {
+    tell([this, folder, synced, few = r.deletes <= kAskBeforeDeleting, l = std::move(l)]() mutable {
         auto* v = app_.find(folder);
         if (!v || (v->phase == Phase::syncing && !synced)) return;
+        if (few) v->held.clear();
         const bool done = synced || v->phase == Phase::done;
         const std::string notice = v->lib.notice;
         const bool same = v->phase == Phase::done && l.notice.empty();
         v->replace(std::move(l));
         if (same) v->lib.notice = notice;
         v->phase = done && !v->counts().cues ? Phase::done : Phase::ready;
+        auto_sync(folder);
     });
 }
 
-void Worker::sync(int64_t folder, bool allow, const std::string& only) {
+void Worker::sync(int64_t folder, bool allow, const std::string& only, bool quiet) {
     auto* f = app_.find(folder);
     if (!f || f->phase == Phase::syncing) return;
     f->phase = Phase::syncing;
+    f->held.clear();
     f->stage.clear();
     f->done = f->total = 0;
     f->part = 0;
-    add({Kind::sync, folder, nullptr, [this, folder, allow, only](const Job& j) {
+    add({Kind::sync, folder, nullptr, [this, folder, allow, only, quiet](const Job& j) {
         SyncOptions o = options(j);
         o.allow_deletes = allow;
         if (!only.empty()) o.only = wide(only);
-        sync_now(j, folder, o, only.empty());
+        sync_now(j, folder, o, only.empty(), quiet);
     }});
 }
-void Worker::sync_now(const Job& j, int64_t folder, SyncOptions o, bool all) {
+void Worker::sync_now(const Job& j, int64_t folder, SyncOptions o, bool all, bool quiet) {
     auto f = folder_now(folder);
     if (!f) return;
     auto away = [&](const std::string& s) { tell([this, folder, s] { if (auto* v = app_.find(folder)) { v->phase = Phase::unavailable; v->lib.notice = s; } }); };
@@ -305,16 +365,13 @@ void Worker::sync_now(const Job& j, int64_t folder, SyncOptions o, bool all) {
         return;
     }
     if (r.ask_deletes) {
-        std::vector<std::string> names;
-        for (auto& v : r.views) {
-            bool loses = false;
-            for (size_t p = 0; p < 8; p++) loses |= ((v.to_serato >> p & 1) && !v.rekordbox[p]) || ((v.to_rekordbox >> p & 1) && !v.serato[p]);
-            if (loses) names.push_back(v.title);
-        }
-        tell([this, folder, n = r.deletes, names, name = folder_name(f->folder)] {
-            if (auto* v = app_.find(folder)) v->phase = Phase::ready;
-            app_.ask({"This sync removes cues from " + number(n) + " tracks", "Cues that you deleted in one program are deleted in the other too. In \xE2\x80\x9C" + name + "\xE2\x80\x9D that is more than usual, so nothing has been written yet. A backup is made first.",
-                      "Remove cues", "Do not sync", names, [this, folder] { sync(folder, true, ""); }});
+        tell([this, folder, quiet, n = r.deletes, l = library(*f, r, false)]() mutable {
+            auto* v = app_.find(folder);
+            if (!v) return;
+            v->replace(std::move(l));
+            v->phase = Phase::ready;
+            v->held = plural(n, "track", "tracks");
+            if (!quiet) app_.ask_held(*v); // otherwise the flyout says so, and the user comes when they have time
         });
         return;
     }
@@ -331,6 +388,7 @@ void Worker::sync_now(const Job& j, int64_t folder, SyncOptions o, bool all) {
     else if (!r.rekordbox_problem.empty()) s = "rekordbox was not changed: " + sentence(r.rekordbox_problem);
     else if (all) if (int failed = int(std::count_if(r.views.begin(), r.views.end(), [&](auto& v) { return !v.problem.empty() && (v.to_serato || v.to_rekordbox); }))) { s = plural(failed, "track", "tracks") + " could not be written."; act = "Show"; }
     if (!s.empty()) tell([this, folder, s, act] { app_.toast(s, act, act ? std::function<void()>([this, folder] { if (auto* v = app_.find(folder)) { v->set_filter(3); app_.open(folder); } }) : nullptr); });
+    tell([this, folder, x = LibraryView::Outcome{r.to_serato + r.to_rekordbox, r.conflicts, r.cancelled}] { if (auto* v = app_.find(folder)) v->outcome = x; });
     if (r.cancelled || !all) { // only a part was looked at
         Job again = j;
         again.cancel = std::make_shared<std::atomic<bool>>(false);
@@ -345,8 +403,9 @@ void Worker::sync_now(const Job& j, int64_t folder, SyncOptions o, bool all) {
     tell([this, folder, l = std::move(l)]() mutable {
         const bool serato = l.notice == kSeratoOpen;
         if (auto* v = app_.find(folder)) v->finish(std::move(l), true);
+        if (due_.count(folder)) check(folder); // something changed while it ran
         // Only now, so that the notice cannot be taken away before it is there.
-        if (serato) watch(serato_, serato_exe, [this] { for (auto& v : app_.folders) v->drop_notice(kSeratoOpen); });
+        if (serato) watch(serato_, serato_exe, [this] { { for (auto& v : app_.folders) v->drop_notice(kSeratoOpen); if (app_.settings.auto_sync) { tried_.clear(); changed(0); } } }); // files it held can be written now
     });
 }
 void Worker::stop(int64_t folder) {
@@ -369,7 +428,7 @@ void Worker::watch(Watch& w, const wchar_t* exe, std::function<void()> closed) {
 // Finishes what was waiting for rekordbox, and looks again at the rest.
 void Worker::wait_for_rekordbox() {
     watch(rekordbox_, rekordbox_exe, [this] {
-        for (auto& f : app_.folders) if (f->lib.queued) sync(f->lib.id, false, ""); else if (f->phase == Phase::ready || f->phase == Phase::done) check(f->lib.id);
+        for (auto& f : app_.folders) if (f->lib.queued) sync(f->lib.id, false, "", true); else if (f->phase == Phase::ready || f->phase == Phase::done) check(f->lib.id);
     });
 }
 
@@ -423,14 +482,16 @@ void Worker::add_folder(const std::string& folder) {
             v.replace(std::move(l));
             v.phase = Phase::ready;
             app_.open(id);
-            sync(id, false, "");
+            sync(id, false, "", false);
         });
+        watch_folders();
     }});
 }
 void Worker::remove_folder(int64_t folder) {
     stop(folder);
     add({Kind::quick, folder, nullptr, [this, folder](const Job&) {
         engine_->remove_folder(folder);
+        watch_folders();
         views_.erase(folder);
         open_.erase(folder);
         queued_.erase(folder);
@@ -512,6 +573,7 @@ void Worker::pick_rekordbox() {
         add({Kind::quick, 0, nullptr, [this, p](const Job&) {
             try { RekordboxProvider(p, data_ / "scratch").read({}); } catch (const std::exception&) { throw std::runtime_error("this is not a rekordbox library that DJSync can read. The old choice was kept"); }
             engine_->set_rekordbox(p);
+            watch_folders();
             tell([this, p] { chosen_ = utf8(p); settings_changed(); for (auto& f : app_.folders) check(f->lib.id); });
             show_programs();
         }});
@@ -522,6 +584,7 @@ void Worker::forget_rekordbox() {
     settings_changed();
     add({Kind::quick, 0, nullptr, [this](const Job&) {
         engine_->set_rekordbox(!given_.empty() ? given_ : RekordboxProvider::find_database());
+        watch_folders();
         show_programs();
         tell([this] { for (auto& f : app_.folders) check(f->lib.id); });
     }});
@@ -537,7 +600,7 @@ void Worker::open_backups() {
 
 std::string Worker::saved() const {
     const auto& s = app_.settings;
-    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nrekordbox=" + chosen_;
+    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nrekordbox=" + chosen_;
     return o + "\nwindow=" + std::to_string(place.x) + " " + std::to_string(place.y) + " " + std::to_string(place.w) + " " + std::to_string(place.h) + " " + std::to_string(int(place.maximized)) + "\n";
 }
 void Worker::load() {
@@ -550,11 +613,15 @@ void Worker::load() {
         if (k == "primary") app_.settings.primary = Program(ImClamp(n, 0, 1));
         else if (k == "motion") app_.settings.motion = Motion(ImClamp(n, 0, 2));
         else if (k == "frame_times") app_.settings.frame_times = n != 0;
+        else if (k == "auto_sync") app_.settings.auto_sync = n != 0;
+        else if (k == "keep_in_tray") app_.settings.keep_in_tray = n != 0;
+        else if (k == "knows_tray") app_.settings.knows_tray = n != 0;
         else if (k == "rekordbox") chosen_ = v;
         else if (k == "window") { int m = 0; if (sscanf_s(v.c_str(), "%d %d %d %d %d", &place.x, &place.y, &place.w, &place.h, &m) == 5) place.maximized = m != 0; else place = {}; }
     }
 }
 void Worker::settings_changed() {
+    const bool s_auto = app_.settings.auto_sync;
     const bool other = primary_.exchange(app_.settings.primary) != app_.settings.primary;
     add({Kind::quick, 0, nullptr, [this, s = saved()](const Job&) {
         WinFile f(data_ / "settings.new", WinFile::Mode::create);
@@ -564,6 +631,10 @@ void Worker::settings_changed() {
         fs::rename(data_ / "settings.new", data_ / "settings.txt");
     }});
     if (other) for (auto& f : app_.folders) check(f->lib.id); // which cues go where depends on it
+    if (auto_.exchange(s_auto) != s_auto) {
+        add({Kind::quick, 0, nullptr, [this](const Job&) { if (engine_) watch_folders(); }});
+        if (s_auto) { tried_.clear(); changed(0); }
+    }
 }
 
 } // namespace app

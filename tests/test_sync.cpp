@@ -399,6 +399,17 @@ TEST_CASE("a file that is only briefly in use is written after all") {
     CHECK(r.problems.empty());
 }
 
+TEST_CASE("a rekordbox database that is only briefly in use is written after all") {
+    World w;
+    w.in_serato({{0, cue(0, 1000)}});
+    HANDLE h = CreateFileW(w.db.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); // can be read, but not replaced
+    std::jthread later([&] { Sleep(1500); CloseHandle(h); });
+    auto r = w.sync();
+    CHECK(r.rekordbox_problem == "");
+    CHECK(r.to_rekordbox == 1);
+    CHECK_FALSE(w.leftovers());
+}
+
 TEST_CASE("a sync can fail or be cancelled at any point and be finished later") {
     static const char* at;
     static std::atomic<bool> cancel;
@@ -716,8 +727,21 @@ static void kill_at(std::initializer_list<const char*> points) {
         w.check_recovered();
     }
 }
-TEST_CASE("killed at each step of writing a music file") { kill_at({"file half written", "file written", "file recorded", "file replaced", "between the two programs"}); }
+TEST_CASE("killed at each step of writing a music file") { kill_at({"backup half made", "file half written", "file written", "file recorded", "file replaced", "between the two programs"}); }
 TEST_CASE("killed at each step of writing the rekordbox database") { kill_at({"database recorded", "database copied", "database ready", "database replaced", "before remembering"}); }
+
+TEST_CASE("killed while a backup is being made") {
+    CrashWorld w;
+    for (int tables = 0; tables < 3; tables++) { // what a kill between two steps leaves behind
+        const fs::path dir = w.root / "data" / "snapshots" / ("2020-01-01T00-00-00.00" + std::to_string(tables));
+        fs::create_directories(dir);
+        Db d = Db::open_own(dir / "snapshot.db");
+        if (tables > 0) d.exec("CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, done INTEGER, before TEXT, after TEXT)");
+        if (tables > 1) d.exec("CREATE TABLE rekordbox (path TEXT, done INTEGER, before TEXT, after TEXT)");
+    }
+    w.check_recovered();
+    for (auto& e : fs::directory_iterator(w.root / "data" / "snapshots")) CHECK(e.path().filename().wstring().rfind(L"2020", 0) != 0); // never held anything
+}
 
 // Two cases, so they can run side by side.
 static void kill_whenever() {

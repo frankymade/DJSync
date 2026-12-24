@@ -17,7 +17,7 @@ constexpr ImU32 hello[] = {rgb(0xE62828), rgb(0xE0641B), rgb(0xB4BE04), rgb(0x10
 constexpr ImU32 selection = rgb(0xFFFFFF, 0.20f);
 constexpr float off = 0.4f, close_press = 0.35f; // strength of a track that is left out, and of the pressed close button
 constexpr float cue_min = 0.11f;                // least luminance of a cue on screen: 3 to 1 against the canvas
-constexpr ImU32 focus = rgb(0xFFFFFF), shadow = rgb(0x000000, 0.10f);
+constexpr ImU32 focus = rgb(0xFFFFFF), shadow = rgb(0x000000, 0.012f);
 constexpr ImU32 row_hover = rgb(0xFFFFFF, 0.035f), row_selected = rgb(0xFFFFFF, 0.075f);
 constexpr ImU32 rail = rgb(0x2C2C32), rail_off = rgb(0x1C1C20);
 constexpr ImU32 close_hover = rgb(0xC42B1C);   // what Windows uses
@@ -49,9 +49,10 @@ constexpr float col_pad = 48, col_cue = 190, col_state = 250, pair_big = 10, col
 constexpr float pads_top = 34, pads_name = 64, pads_serato = 106, pads_rekordbox = 134; // lines of the pad table, from its top
 constexpr float bone = 8, bone_short = 30, bone_long = 84;                           // placeholders while loading
 constexpr float tooltip_w = 380;
+constexpr float flyout_w = 360, flyout_h = 520, flyout_edge = 12, flyout_shadow = 12, flyout_rise = 10, flyout_most = 4; // the small window above the tray
 constexpr float hello_w = 360, hello_h = 96;
 constexpr float overlay_w = 300, overlay_h = 96;
-constexpr float shadow_layers = 8, shadow_step = 2, shadow_drop = 4;
+constexpr float shadow_layers = 8, shadow_step = 1, shadow_drop = 1;
 }
 
 namespace radius { constexpr float control = 8, panel = 12, small = 6, pill = 2; }
@@ -63,6 +64,7 @@ constexpr float hover = 0.12f, press = 0.10f, change = 0.20f, enter = 0.24f, scr
 constexpr float travel = 0.50f, travel_bounce = 0.22f, stagger = 0.045f, segment = 0.30f;
 constexpr float caret_wake = 0.25f, make_room = 0.09f;
 constexpr float page = 0.22f, dialog = 0.20f, dialog_out = 0.14f, menu = 0.14f, toast = 4.5f, catch_up = 0.45f;
+constexpr float flyout = 0.18f, flyout_out = 0.12f, keep_graphics = 5;
 }
 
 struct Fonts { ImFont *regular, *medium, *semibold, *display, *icons; };

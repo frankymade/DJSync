@@ -118,6 +118,7 @@ void App::libraries(ImRect area) {
         if (f.phase == Phase::syncing) { a = f.stage.empty() ? "Starting" : f.stage; b = f.total ? number(f.done) + " of " + number(f.total) : ""; glyph = icon::sync; mark = color::soft; }
         else if (f.phase == Phase::loading) { a = f.stage.empty() ? "Checking" : f.stage; b = f.total ? number(f.done) + " of " + number(f.total) : ""; glyph = icon::clock; }
         else if (off_line) { a = "Not available"; b = "Is the drive connected?"; glyph = icon::unlinked; }
+        else if (!f.held.empty()) { a = "Needs your answer"; b = "Removes cues from " + f.held; glyph = icon::warning; mark = color::accent; ink = color::text; }
         else {
             b = f.lib.synced.empty() ? "Not synced yet" : "Synced " + moment(f.lib.synced);
             if (n.conflicts) { a = plural(n.conflicts, "conflict", "conflicts"); glyph = icon::warning; mark = color::accent; ink = color::text; }
@@ -397,7 +398,7 @@ void App::settings_page(ImRect area) {
     const ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
     const float rh = px(size::setting_row), sh = px(size::section), k = px(size::control);
     ImGui::PushClipRect(v.Min, v.Max, true);
-    const float off = scroll_settings_.run("bar", v, sh * 3 + rh * 6 + px(size::page), rh);
+    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 9 + px(size::page), rh);
     float at = 0;
     auto head = [&](const char* name) { section(c, v.Min.y + at - off, name); at += sh; divider(c.Min.x, c.Max.x, v.Min.y + at - off - line_px(size::hairline)); };
     auto row = [&](const char* title, const std::string& s, float keep) {
@@ -415,6 +416,9 @@ void App::settings_page(ImRect area) {
     const Segment who[] = {{"Serato", -1, false}, {"rekordbox", -1, false}};
     float cy = row("Main program", "If you change the same cue in both programs, this one wins.", segments_width(who, 2));
     if (int i = choice("primary", cy, who, 2, int(settings.primary)); i >= 0) { settings.primary = Program(i); backend->settings_changed(); }
+    cy = row("Automatic sync", "Syncs a few seconds after you change cues, while DJSync is open or next to the clock.", px(size::toggle_w));
+    if (toggle("auto", {c.Max.x, cy}, settings.auto_sync)) { settings.auto_sync = !settings.auto_sync; backend->settings_changed(); }
+    keep_in_view();
     const float cw = button_width("Change"), aw = programs.chosen.empty() ? 0 : button_width("Use default") + px(size::gap);
     cy = row("rekordbox library", programs.rekordbox.empty() ? "Not found. Choose its library file (master.db)." : programs.rekordbox, cw + aw);
     if (aw > 0 && button("default", {c.Max.x - cw - aw, cy - k / 2, c.Max.x - cw - px(size::gap), cy + k / 2}, "Use default", nullptr, Look::plain)) backend->forget_rekordbox();
@@ -422,6 +426,14 @@ void App::settings_page(ImRect area) {
     keep_in_view();
     cy = row("Backups", "Before every sync, DJSync saves the old cues of each file and a copy of the rekordbox library.", button_width("Show backups"));
     if (const float w = button_width("Show backups"); button("backups", {c.Max.x - w, cy - k / 2, c.Max.x, cy + k / 2}, "Show backups", nullptr, Look::quiet)) backend->open_backups();
+    keep_in_view();
+
+    head("Next to the clock");
+    const Segment close[] = {{"Keep running", -1, false}, {"Exit", -1, false}};
+    cy = row("When you close the window", "Keep running leaves DJSync next to the clock, ready to sync.", segments_width(close, 2));
+    if (int i = choice("close", cy, close, 2, settings.keep_in_tray ? 0 : 1); i >= 0) { settings.keep_in_tray = i == 0; backend->settings_changed(); }
+    cy = row("Start with Windows", "DJSync starts next to the clock when you sign in, without opening its window.", px(size::toggle_w));
+    if (toggle("startup", {c.Max.x, cy}, starts_with_windows)) backend->start_with_windows(!starts_with_windows);
     keep_in_view();
 
     head("Display");

@@ -1,6 +1,7 @@
 #pragma once
 #include "app/app.hpp"
 #include "core/engine.hpp"
+#include "core/watch.hpp"
 #include "ui/window.hpp"
 #include <condition_variable>
 #include <deque>
@@ -19,7 +20,7 @@ public:
 
     void pump() override;
     void check(int64_t folder) override;
-    void sync(int64_t folder, bool allow_deletes, const std::string& only_file) override;
+    void sync(int64_t folder, bool allow_deletes, const std::string& only_file, bool quiet) override;
     void stop(int64_t folder) override;
     void preview(const std::string& folder) override;
     void stop_preview() override;
@@ -36,7 +37,11 @@ public:
     void forget_rekordbox() override;
     void open_folder(int64_t folder) override;
     void open_backups() override;
+    void look_again() override;
+    void start_with_windows(bool on) override;
     void settings_changed() override;
+    void drives_changed();            // window thread
+    void shut_down();                 // finishes the file being written and stops; safe to call twice
 
 private:
     enum class Kind { quick, check, sync, preview };
@@ -49,7 +54,7 @@ private:
     // The rest is for the worker thread.
     void start();
     void check_now(const Job& j, int64_t folder, bool synced = false);
-    void sync_now(const Job& j, int64_t folder, djsync::SyncOptions o, bool synced_all);
+    void sync_now(const Job& j, int64_t folder, djsync::SyncOptions o, bool synced_all, bool quiet);
     djsync::SyncOptions options(const Job& j);
     std::optional<djsync::SyncedFolder> folder_now(int64_t id);
     Library library(const djsync::SyncedFolder& f, const djsync::SyncReport& r, bool after_sync);
@@ -59,6 +64,9 @@ private:
     struct Watch { std::thread thread; std::atomic<bool> on = false; };
     void watch(Watch& w, const wchar_t* exe, std::function<void()> closed);
     void wait_for_rekordbox();
+    void watch_folders();
+    void auto_sync(int64_t folder);   // window thread: after a check that a change called for
+    void changed(int64_t folder);     // window thread; 0: the rekordbox library
     std::string saved() const;        // the settings as text; window thread
     void load();
 
@@ -84,7 +92,11 @@ private:
     void* leave_ = nullptr;           // a Win32 event
     Watch rekordbox_, serato_;        // each sleeps until that program closes
     std::thread thread_;
-    double checked_ = -100;           // when the folders were last looked at; window thread
+    uint64_t checked_ = 0;            // when the folders were last looked at; window thread
+    std::set<int64_t> due_;           // folders to sync after their next check; window thread
+    std::map<int64_t, std::string> tried_; // what the last automatic sync of a folder set out to do; window thread
+    std::atomic<bool> auto_ = false;
+    std::unique_ptr<djsync::Watcher> watcher_; // worker thread
 };
 
 } // namespace app
