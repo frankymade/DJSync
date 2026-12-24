@@ -1,3 +1,4 @@
+![](site/card.png)
 # DJSync: sync hot cues between Serato and rekordbox
 
 DJSync is a free Windows app that copies hot cues from Serato DJ Pro to rekordbox and from rekordbox to Serato. Set a cue in one program and it shows up in the other, with its position, name and color.
