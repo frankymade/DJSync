@@ -41,6 +41,12 @@ struct Preview {
     struct Item { std::string title, text; };
     std::vector<Item> lists[4];       // changes, conflicts, not in rekordbox, not supported
 };
+struct Update {
+    enum Step { none, looking, newest, offered, fetching, ready, swapping, failed } step = none; // newest: the user asked, and there is nothing newer
+    std::string version, problem;
+    bool by_hand = false;             // it did not work and will not: the user has to download it
+    uint64_t done = 0, total = 0;     // bytes
+};
 enum class Motion { windows, full, reduced };
 struct Settings {
     Program primary = Program::serato;
@@ -49,6 +55,7 @@ struct Settings {
     bool auto_sync = false;
     bool keep_in_tray = true;         // when the window is closed
     bool knows_tray = false;          // has been told about that
+    bool look_for_updates = true;
 };
 struct Dialog {
     std::string title, body, confirm, cancel = "Cancel";
@@ -86,6 +93,11 @@ public:
     virtual void look_again() = 0;    // the user is back: see what changed in all folders
     virtual void start_with_windows(bool on) = 0;
     virtual void settings_changed() = 0;
+    virtual void look_for_update() = 0; // the user asked
+    virtual void fetch_update() = 0;
+    virtual void stop_update() = 0;
+    virtual void finish_update() = 0; // puts the new exe in place and starts it
+    virtual void open_release(const std::string& version) = 0; // its page, in the browser
 };
 
 class App {
@@ -104,6 +116,8 @@ public:
     std::string fatal;                // DJSync cannot work at all
     std::string note;                 // shown above the libraries until it is closed
     bool starts_with_windows = false;
+    std::string version;              // of this DJSync
+    Update fresh;                     // the newest version, if there is one
 
     void frame();                     // draws the window
     void update(bool visible);        // takes over finished work; part of `frame`, and all there is while the window is hidden
@@ -119,6 +133,10 @@ public:
     void open(int64_t folder, bool animate = true);
     void ask(Dialog d);
     void ask_held(LibraryView& f);   // about a sync that would delete many cues
+    void offer_update(const std::string& version);
+    void show_update() { update_open_ = focus_update_ = true; }
+    bool newer_version() const { return !fresh.version.empty() && (fresh.step == Update::offered || fresh.step == Update::failed); }
+    bool shown() const { return visible_; } // the window, not only the icon next to the clock
     void toast(const std::string& text, const char* action = nullptr, std::function<void()> run = {});
     void drop_toast() { toast_until_ = 0; }
     LibraryView* find(int64_t folder);
@@ -138,6 +156,8 @@ private:
     void title_bar(ImRect r);
     void dialog(ImRect r);
     void toasts(ImRect r);
+    void update_card(ImRect r);
+    void start_update();
     void overlay();
     void start(ImRect r);             // until the first folder is added
     bool first_time() const { return folders.empty() && history.empty(); }
@@ -160,6 +180,8 @@ private:
     const char* toast_action_ = nullptr;
     std::function<void()> toast_run_;
     double toast_until_ = 0;
+    bool update_open_ = false, focus_update_ = false, update_focused_ = false; // the card about the new version
+    float update_h_ = 0;              // how much of the lower edge it takes
     int setup_list_ = 0;
     std::vector<int64_t> batch_;      // the folders of the sync that runs now
     float batch_part_ = 0;

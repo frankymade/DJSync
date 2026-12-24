@@ -50,6 +50,7 @@ constexpr float pads_top = 34, pads_name = 64, pads_serato = 106, pads_rekordbox
 constexpr float bone = 8, bone_short = 30, bone_long = 84;                           // placeholders while loading
 constexpr float tooltip_w = 380;
 constexpr float flyout_w = 360, flyout_h = 520, flyout_edge = 12, flyout_shadow = 12, flyout_rise = 10, flyout_most = 4; // the small window above the tray
+constexpr float update_w = 400;                                                      // the card about a new version
 constexpr float hello_w = 360, hello_h = 96, start_w = 680;
 constexpr float radio = 18, radio_dot = 8, hints = 4;                                // the folders to choose from in the setup
 constexpr float overlay_w = 300, overlay_h = 96;

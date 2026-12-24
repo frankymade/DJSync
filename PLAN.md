@@ -1,7 +1,7 @@
 # DJSync plan
 
 DJSync keeps hot cues in sync between Serato DJ Pro and rekordbox, in both directions, on Windows.
-Everything runs locally. There is no network code in the app.
+Everything runs locally. The only network code is `update`, which asks the project's GitHub releases for a newer version and downloads it when the user says so.
 
 Work stops at the end of every phase for review.
 
@@ -26,6 +26,7 @@ src/core/       no UI, no Win32 windows; everything here is testable from the co
   engine        runs a sync; owns DJSync's own database: agreed cues, conflicts, history
   journal       snapshots, restore, crash recovery
   watch         tells when music or the rekordbox library changed
+  update        finds, downloads, checks and swaps in a new version
   locate        finds both libraries and suggests music folders for the setup; only reads, on private copies
 src/cli/        djsync-cli: dumps, comparisons, database diff
 src/app/        screens, and the worker thread that owns the engine
@@ -46,6 +47,7 @@ third_party/    pinned, vendored source
 | Rekordbox layouts | A list of recognised schemas. Anything else is read-only. | Refuse rather than guess. |
 | Sync logic | Pure function, no I/O | Every conflict and deletion case can be tested exhaustively. |
 | Threads | One worker owns all file and database work. The UI reads immutable snapshots. | The UI thread can never block on disk. |
+| Updates | The address `releases/latest` redirects to the newest version. The exe must match its SHA-256 and carry DJSync's name and exactly that version. It is put beside the old one and swapped with `ReplaceFileW`. | One request without an account or limit. The running exe can be replaced, and the old one is kept until the new one has started. |
 | UI rendering | Win32, D3D11 flip model, FreeType, custom-drawn widgets | One small exe with full control over how it looks. |
 
 ### Interface
@@ -127,15 +129,19 @@ Done:
 
 - First start in three steps: your libraries, music folder, review. `locate` finds the libraries and suggests the folders that hold most of the tracks both programs know. A library can also be chosen by hand, there and in Settings. The libraries are looked for again when the window gets the focus, so installing or opening rekordbox in between is enough.
 - Serato's own library is only used for these suggestions. Its cues are in the music files.
+- Updates: DJSync looks at the start and once a day, on a thread of its own, and never complains when there is no connection. A new version shows a small notice; nothing is downloaded before the user chooses Update. A running sync ends first. The old program waits up to ten seconds for the new one and puts itself back if that one ends with an error.
+- `tools/release.ps1` publishes a version. The text under its number in `CHANGELOG.md` becomes the release page.
 - License texts are inside the exe (Settings, Show licenses), because the exe is distributed alone.
 - `.github/workflows/build.yml` builds with the pinned toolset, runs every test, starts the app once, and attaches the exe and its SHA-256 to a release when a tag `v<version>` is pushed.
 - Tests for a music folder that disappears during a sync, a disk that fills up during the backup, an empty folder and a missing rekordbox library.
-- For tests: `DJSync --serato <library>` and `djsync-cli find [<Serato library> [<rekordbox library>]]`.
+- For tests: `DJSync --update-from <address>` (plain http only on this PC), `DJSync --serato <library>` and `djsync-cli find [<Serato library> [<rekordbox library>]]`.
 
 Open:
 
 - Loops and memory cues stay off. No real rekordbox library with either was available, so how it stores them is not confirmed.
 - A run on Windows 11.
+- An update from a real GitHub release. Until there is one, it is tested against a small server on the same PC.
+- The exe is not signed. The SHA-256 comes from the same release as the exe, so it finds damage, not a stolen GitHub account.
 
 ## Known risks
 

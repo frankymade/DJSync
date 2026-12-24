@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 // Numbers, times and sentences for the screen.
@@ -6,6 +7,7 @@ namespace app {
 
 std::string clock(float seconds, bool tenths);
 std::string number(int n);
+std::string megabytes(uint64_t bytes);               // "5.1"
 std::string plural(int n, const char* one, const char* many);
 std::string sentence(std::string s);                 // a capital first, a full stop last
 std::string explain(const std::string& cause);         // why a track was left out, and what to do about it

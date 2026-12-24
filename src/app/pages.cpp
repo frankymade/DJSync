@@ -46,7 +46,7 @@ void App::start(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     const float w = ImMin(px(size::start_w), r.GetWidth() - px(size::page) * 2), gap = px(size::page), k = px(size::control), rh = px(size::setting_row);
     const float x0 = ImFloor(r.GetCenter().x - w / 2), x1 = x0 + w, pw = ImMin(px(size::hello_w), w), px0 = ImFloor(r.GetCenter().x - pw / 2);
-    const std::string title = "Keep your cues in both programs", body = "DJSync copies hot cues between Serato and rekordbox. Everything stays on this PC.";
+    const std::string title = "Keep your cues in both programs", body = "DJSync copies hot cues between Serato and rekordbox. Your music and cues stay on this PC.";
     const auto &s = programs.serato, &rb = programs.rekordbox;
     const std::string says[2] = {!s.problem.empty() ? sentence(s.problem) : !s.file.empty() ? "" : programs.serato_installed ? "Its library was not found, but you can go on without it." : "Not found. You can go on: Serato keeps cues in the music files.",
         !rb.problem.empty() ? sentence(rb.problem) : rb.file.empty() ? "Not found. Open rekordbox once and close it, or choose its master.db." : rb.limit.empty() ? "" : "DJSync can only read it: " + rb.limit + "."};
@@ -470,7 +470,7 @@ void App::settings_page(ImRect area) {
     const ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
     const float rh = px(size::setting_row), sh = px(size::section), k = px(size::control);
     ImGui::PushClipRect(v.Min, v.Max, true);
-    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 10 + px(size::page), rh);
+    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 11 + px(size::page), rh);
     float at = 0;
     auto head = [&](const char* name) { section(c, v.Min.y + at - off, name); at += sh; divider(c.Min.x, c.Max.x, v.Min.y + at - off - line_px(size::hairline)); };
     auto row = [&](const char* title, const std::string& s, float keep) {
@@ -522,7 +522,16 @@ void App::settings_page(ImRect area) {
     keep_in_view();
 
     head("About");
-    cy = row("DJSync " DJSYNC_VERSION, "Everything stays on this PC. Not made by or connected to Serato or AlphaTheta.", button_width("Show licenses"));
+    const auto u = fresh.step;
+    const bool newer = newer_version();
+    const char* ask_label = newer ? "Show update" : "Check now";
+    const float uw = button_width(ask_label) + px(size::pad) + px(size::toggle_w);
+    cy = row("Look for updates", newer ? "DJSync " + fresh.version + " is available." : u == Update::looking ? "Checking" : u == Update::newest ? "You have the newest version." : u == Update::failed ? sentence(fresh.problem) : u >= Update::fetching ? "Updating to DJSync " + fresh.version + "." : "Asks GitHub for the newest version when DJSync starts, and once a day. Nothing about your music is sent.", uw);
+    if (button("updates", {c.Max.x - uw, cy - k / 2, c.Max.x - px(size::toggle_w) - px(size::pad), cy + k / 2}, ask_label, nullptr, Look::quiet, newer || u == Update::none || u == Update::newest || u == Update::failed)) { if (newer) show_update(); else backend->look_for_update(); }
+    keep_in_view();
+    if (toggle("look", {c.Max.x, cy}, settings.look_for_updates)) { settings.look_for_updates = !settings.look_for_updates; backend->settings_changed(); }
+    keep_in_view();
+    cy = row(("DJSync " + version).c_str(), "Your music and cues stay on this PC. Not made by or connected to Serato or AlphaTheta.", button_width("Show licenses"));
     if (const float w = button_width("Show licenses"); button("licenses", {c.Max.x - w, cy - k / 2, c.Max.x, cy + k / 2}, "Show licenses", nullptr, Look::quiet)) backend->open_licenses();
     keep_in_view();
     scroll_settings_.draw();

@@ -1,0 +1,12 @@
+# Changes
+
+Each version has a part here. Its text becomes the page that **What's new** opens in DJSync.
+
+## 0.1.0
+
+The first version.
+
+- Syncs hot cues on pads A to H between Serato DJ Pro and rekordbox, in both directions, with position, name and color.
+- Shows every change before the first sync and makes a backup before each one. Every sync can be undone in History.
+- Automatic sync, a small window next to the clock, and starting with Windows.
+- Tells you when there is a new version and installs it when you choose Update.

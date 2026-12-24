@@ -1,0 +1,25 @@
+1 VERSIONINFO
+FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "frankymade"
+      VALUE "FileDescription", "DJSync"
+      VALUE "FileVersion", "@PROJECT_VERSION@"
+      VALUE "InternalName", "DJSync"
+      VALUE "LegalCopyright", "MIT License"
+      VALUE "OriginalFilename", "DJSync.exe"
+      VALUE "ProductName", "DJSync"
+      VALUE "ProductVersion", "@PROJECT_VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

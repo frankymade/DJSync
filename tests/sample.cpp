@@ -73,6 +73,7 @@ static std::string ago(int hours) { // a time in the way the engine stores it
 SampleBackend::SampleBackend(App& a) : app_(a) {
     a.backend = this;
     a.started = true;
+    a.version = "0.1.0";
     a.programs.serato_installed = true;
     a.programs.serato = {"C:\\Users\\Me\\AppData\\Local\\Serato\\Library\\master.sqlite", false, 2310};
     a.programs.rekordbox = {"C:\\Users\\Me\\AppData\\Roaming\\Pioneer\\rekordbox\\master.db", false, 1486};

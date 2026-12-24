@@ -26,11 +26,15 @@ jobs:
           "Found MSVC $($found -join ', ')"
           if (-not ($found -like '14.52.*')) { Write-Error 'MSVC 14.52 is not on this runner image. Update the pin in CMakePresets.json together with PLAN.md.'; exit 1 }
 
-      - name: Check that the tag matches the version
+      - name: Check the version and what is new in it
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(DJSync VERSION ([\d.]+)').Groups[1].Value
           if ($env:GITHUB_REF_NAME -ne "v$version") { Write-Error "The tag is $env:GITHUB_REF_NAME but CMakeLists.txt says $version."; exit 1 }
+          $notes = tools/release_notes.ps1 $version
+          if (-not $notes) { Write-Error "CHANGELOG.md has nothing under ""## $version""."; exit 1 }
+          New-Item -ItemType Directory release | Out-Null
+          [IO.File]::WriteAllText("$PWD/release/notes.md", "$notes`n")
 
       - name: Configure
         run: cmake --preset x64
@@ -59,7 +63,7 @@ jobs:
 
       - name: Collect the exe and its SHA-256
         run: |
-          New-Item -ItemType Directory release | Out-Null
+          New-Item -ItemType Directory release -Force | Out-Null
           Copy-Item out/x64/Release/DJSync.exe release
           $hash = (Get-FileHash release/DJSync.exe -Algorithm SHA256).Hash.ToLower()
           [IO.File]::WriteAllText("$PWD/release/DJSync.exe.sha256", "$hash  DJSync.exe`n")
@@ -87,4 +91,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check DJSync.exe.sha256
-          gh release create "$GITHUB_REF_NAME" DJSync.exe DJSync.exe.sha256 --repo "$GITHUB_REPOSITORY" --title "DJSync $GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" DJSync.exe DJSync.exe.sha256 --repo "$GITHUB_REPOSITORY" --title "DJSync ${GITHUB_REF_NAME#v}" --notes-file notes.md

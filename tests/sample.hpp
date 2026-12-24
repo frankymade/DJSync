@@ -36,6 +36,11 @@ public:
     void look_again() override {}
     void start_with_windows(bool on) override { app_.starts_with_windows = on; }
     void settings_changed() override {}
+    void look_for_update() override {}
+    void fetch_update() override {}
+    void stop_update() override {}
+    void finish_update() override {}
+    void open_release(const std::string&) override {}
 
 private:
     app::App& app_;

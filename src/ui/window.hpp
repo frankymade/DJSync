@@ -56,6 +56,7 @@ std::filesystem::path pick_folder(const wchar_t* title);
 std::filesystem::path pick_file(const wchar_t* title, const wchar_t* kind, const wchar_t* pattern);
 std::filesystem::path pick_save(const wchar_t* title, const wchar_t* kind, const wchar_t* pattern, const wchar_t* name);
 void show_in_explorer(const std::filesystem::path& p); // a folder is opened, a file is selected
+void open_page(const std::string& https); // in the browser
 void open_text(const std::filesystem::path& p); // in the program Windows uses for text files
 
 } // namespace ui

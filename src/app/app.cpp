@@ -114,6 +114,18 @@ void App::title_bar(ImRect r) {
         caption_icon(d, glyph, b.GetCenter(), mix(mix(color::dim, color::soft, on), color::text, h.hover));
         return h;
     };
+    // Once the card is put away, the new version waits here.
+    const bool waits = !asking_ && !update_open_ && newer_version();
+    if (const float in = anim::to(ImGui::GetID("new version"), waits ? 1.0f : 0.0f, time::change); in > 0) {
+        const float w = button_width("Update available"), right = r.Max.x - bwidth * 3 - px(size::step), h = px(size::nav_h);
+        const ImRect b(right - w, cy - ImFloor(h / 2), right, cy - ImFloor(h / 2) + h);
+        shell.controls.push_back(b);
+        ImGui::PopItemFlag();
+        Group g = group();
+        if (button("update", b, "Update available", nullptr, Look::quiet, waits)) { show_update(); }
+        end(g, in);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    }
     if (caption("minimize", 3, 0).clicked) shell.minimize = true;
     shell.maximize_button = caption("maximize", 2, shell.maximized ? 2 : 1).r;
     if (caption("close", 1, 3).clicked) shell.close = true;
@@ -166,12 +178,13 @@ void App::dialog(ImRect r) {
 void App::toasts(ImRect r) {
     const bool on = !toast_.empty() && anim::now() < toast_until_;
     auto* v = page() == Page::library ? find(open_) : nullptr;
-    const float under = v ? v->panel() : 0; // never over the details of a track
+    float under = v ? v->panel() : 0; // never over the details of a track
     const float in = anim::to(ImHashStr("toast"), on ? 1.0f : 0.0f, on ? time::enter : time::dialog_out);
     if (in <= 0) return;
     if (on) anim::keep_moving(); // it has to leave by itself
     const float pad = px(size::pad), h = px(size::toast_h), action = toast_action_ ? ImCeil(width(fonts.medium, type::body, toast_action_)) + px(size::step) * 2 : 0;
     const float tw = ImMin(width(fonts.regular, type::body, toast_) + 1, ImMin(px(size::toast_max), r.GetWidth() - px(size::page) * 2) - pad * 2 - action), w = ImCeil(tw) + pad * 2 + (action ? action - px(size::gap) + px(size::half) : 0);
+    if (r.GetCenter().x + w / 2 > r.Max.x - px(size::page) - px(size::update_w)) under = ImMax(under, update_h_); // nor over the new version
     const ImVec2 p(ImFloor(r.GetCenter().x - w / 2), ImFloor(r.Max.y - px(size::toast_up) - h - under));
     ImGui::SetNextWindowPos(p);
     ImGui::SetNextWindowSize({w, h});
@@ -189,6 +202,92 @@ void App::toasts(ImRect r) {
         if (button("action", {in_x, top, in_x + action, top + px(size::control)}, toast_action_, nullptr, Look::plain)) { toast_until_ = 0; if (toast_run_) toast_run_(); }
     }
     if (ImGui::IsWindowHovered()) toast_until_ = ImMax(toast_until_, anim::now() + 1); // still being read
+    ImGui::PopClipRect();
+    end(g, in, {0, reduced_motion ? 0 : px(size::rise) * (1 - in)});
+    ImGui::End();
+}
+
+void App::offer_update(const std::string& v) {
+    if (fresh.step == Update::fetching || fresh.step == Update::ready || fresh.step == Update::swapping) return;
+    if (fresh.step == Update::offered && fresh.version == v) return; // the user knows
+    fresh = {Update::offered, v};
+    update_open_ = focus_update_ = true;
+}
+void App::start_update() {
+    fresh.step = Update::fetching;
+    fresh.problem.clear();
+    fresh.done = fresh.total = 0;
+    update_open_ = true;
+    backend->fetch_update();
+}
+// The card about a new version. It leaves the screen behind it usable.
+void App::update_card(ImRect r) {
+    const auto step = fresh.step;
+    const bool on = update_open_ && !asking_ && started && !fresh.version.empty();
+    const float in = anim::to(ImHashStr("update"), on ? 1.0f : 0.0f, on ? time::enter : time::dialog_out);
+    update_h_ = 0;
+    if (!on) update_focused_ = false;
+    if (in <= 0) return;
+    const std::string name = "DJSync " + fresh.version;
+    std::string title, body;
+    if (step == Update::fetching) {
+        title = "Downloading " + name;
+        body = fresh.total ? megabytes(fresh.done) + " of " + megabytes(fresh.total) + " MB" : "Starting";
+    } else if (step == Update::ready && syncing()) { title = name + " is ready"; body = "DJSync restarts when the sync is finished."; }
+    else if (step == Update::ready || step == Update::swapping) { title = "Restarting DJSync"; body = "This takes a moment."; }
+    else if (step == Update::failed) { title = "DJSync was not updated"; body = sentence(fresh.problem); }
+    else { title = "Update available"; body = name + " is out. You have " + version + "."; }
+    auto* v = page() == Page::library ? find(open_) : nullptr;
+    const float pad = px(size::dialog_pad), line = px(size::line), c = px(size::control), w = px(size::update_w), tw = w - pad * 2;
+    const float full = pad * 2 + line + px(size::half) + paragraph_height(fonts.regular, type::body, body, tw) + (step == Update::ready || step == Update::swapping ? 0 : pad + c);
+    const float h = ImFloor(anim::spring(ImHashStr("update height"), full, time::segment));
+    const float up = ImMax(px(size::page), (v ? v->panel() : page() == Page::setup && setup.step == Preview::ready ? px(size::footer) : 0) + px(size::pad)) /* above the buttons at the lower edge */ + (settings.frame_times ? px(size::overlay_h) : 0);
+    const ImVec2 p(r.Max.x - px(size::page) - w, ImFloor(r.Max.y - up - h));
+    if (on) update_h_ = up + h - px(size::toast_up) + px(size::step);
+    ImGui::SetNextWindowPos(p);
+    ImGui::SetNextWindowSize({w, h});
+    // Tab goes to its buttons first, unless the user is typing.
+    // If the page behind it is only just getting the focus, that has to finish first, or the focus stays there.
+    const bool wait = GImGui->NavInitRequest || GImGui->NavInitResult.ID;
+    if (on && focus_update_ && wait) anim::keep_moving();
+    else if (on && focus_update_ && !ImGui::GetIO().WantTextInput) ImGui::SetNextWindowFocus();
+    ImGui::Begin("##update", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing | (on ? 0 : ImGuiWindowFlags_NoInputs));
+    if (on && !wait) focus_update_ = false;
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    Group g = group();
+    ImGui::PushClipRect(r.Min, r.Max, false);
+    shadow(d, {p, p + ImVec2(w, h)}, radius::panel, 1);
+    d->AddRectFilled(p, p + ImVec2(w, h), color::surface, px(radius::panel));
+    d->AddRect(p, p + ImVec2(w, h), color::line_hover, px(radius::panel), line_px(size::hairline));
+    ImGui::PushClipRect(p, p + ImVec2(w, h), true);
+    text(d, fonts.semibold, type::strong, p.x + pad, p.y + pad + line / 2, color::text, title, tw);
+    paragraph(d, fonts.regular, type::body, p.x + pad, p.y + pad + line + px(size::half), color::soft, body, tw);
+    const float by = p.y + h - pad - c;
+    float right = p.x + w - pad;
+    auto action = [&](const char* label, Look look) {
+        const float bw = button_width(label), x = right;
+        right -= bw + px(size::gap);
+        return button(label, {x - bw, by, x, by + c}, label, nullptr, look, on);
+    };
+    bool later = false;
+    if (step == Update::fetching) {
+        progress_line(ImGui::GetID("part"), p.x + pad, right - button_width("Cancel") - pad, ImFloor(by + c / 2), true, fresh.total ? float(double(fresh.done) / double(fresh.total)) : 0);
+        if (action("Cancel", Look::quiet)) { backend->stop_update(); fresh.step = Update::offered; later = true; }
+    } else if (step == Update::offered || step == Update::failed) {
+        const bool page = step == Update::failed && fresh.by_hand;
+        const float bw = button_width("What\xE2\x80\x99s new");
+        if (step == Update::offered && button("new", {p.x + pad - px(size::control_pad), by, p.x + pad - px(size::control_pad) + bw, by + c}, "What\xE2\x80\x99s new", nullptr, Look::plain, on)) backend->open_release(fresh.version);
+        const char* what = page ? "Open download page" : step == Update::failed ? "Try again" : "Update";
+        right -= button_width(what) + px(size::gap);
+        later |= action("Later", Look::quiet);
+        right = p.x + w - pad;
+        if (action(what, Look::primary)) { if (page) { backend->open_release(fresh.version); later = true; } else start_update(); }
+        later |= on && update_focused_ && ImGui::IsKeyPressed(ImGuiKey_Escape);
+    }
+    update_focused_ = on && ImGui::IsWindowFocused();
+    if (later) { update_open_ = false; focus_page_ = true; }
+    ImGui::PopClipRect();
     ImGui::PopClipRect();
     end(g, in, {0, reduced_motion ? 0 : px(size::rise) * (1 - in)});
     ImGui::End();
@@ -230,7 +329,7 @@ void App::frame() {
     ImGui::Begin("DJSync", nullptr, flags);
     title_bar({0, 0, full.x, top});
     ImGui::BeginDisabled(asking_);
-    if (!asking_ && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape) && (page_ == Page::library || page_ == Page::setup) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    if (!asking_ && !update_focused_ && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape) && (page_ == Page::library || page_ == Page::setup) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
         LibraryView* v = page_ == Page::library ? find(open_) : nullptr;
         if (!v || !v->escape()) go(Page::libraries, false);
     }
@@ -255,6 +354,7 @@ void App::frame() {
     ImGui::EndDisabled();
     ImGui::End();
     dialog(body);
+    update_card(body);
     toasts(body);
     overlay();
     // Tab counts on from the control in focus. If there is none (Escape, or it went away with its screen), start at the first.

@@ -10,6 +10,7 @@ std::string number(int n) {
     for (int i = int(s.size()) - 3; i > (n < 0 ? 1 : 0); i -= 3) s.insert(size_t(i), ",");
     return s;
 }
+std::string megabytes(uint64_t bytes) { char b[32]; snprintf(b, sizeof b, "%.1f", double(bytes) / (1 << 20)); return b; }
 std::string clock(float t, bool tenths) {
     char b[32];
     const int n = int(t * 10 + 0.5f), s = int(t + 0.5f);

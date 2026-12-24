@@ -62,6 +62,7 @@ void App::update(bool visible) {
     }
     if (visible && page_ == Page::conflicts) new_conflicts_ = 0;
     if (visible && !unseen_.text.empty()) { auto m = std::exchange(unseen_, {}); toast(m.text, m.action, std::move(m.run)); }
+    if (fresh.step == Update::ready && !syncing() && !restoring) { fresh.step = Update::swapping; backend->finish_update(); }
     if (batch_.empty()) return;
     float sum = 0;
     bool busy = false;
@@ -112,6 +113,7 @@ std::vector<App::Point> App::points() const {
     if (open && !busy) v.push_back({icon::warning, true, plural(open, "conflict", "conflicts"), std::string(settings.primary == Program::serato ? "Serato" : "rekordbox") + " wins unless you choose.", "Review", [self] { self->show(Page::conflicts); }});
     else if (new_conflicts_) v.push_back({icon::warning, true, plural(new_conflicts_, "conflict", "conflicts"), std::string(settings.primary == Program::serato ? "Serato" : "rekordbox") + (new_conflicts_ == 1 ? "\xE2\x80\x99s cue was used." : "\xE2\x80\x99s cues were used."), "Review", [self] { self->show(Page::conflicts); }});
     if (away && !busy) v.push_back({icon::unlinked, false, away == 1 ? gone->lib.name + " is not available" : number(away) + " folders are not available", "Is the drive connected?"});
+    if (fresh.step == Update::offered) v.push_back({icon::down, false, "DJSync " + fresh.version + " is available", "", "Update", [self] { shell.show = true; self->start_update(); }});
     if (v.size() > size_t(size::flyout_most)) v.resize(size_t(size::flyout_most));
     return v;
 }

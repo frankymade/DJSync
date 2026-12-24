@@ -1,6 +1,7 @@
 #pragma once
 #include "app/app.hpp"
 #include "core/engine.hpp"
+#include "core/update.hpp"
 #include "core/watch.hpp"
 #include "ui/window.hpp"
 #include <condition_variable>
@@ -14,7 +15,7 @@ namespace app {
 // Runs the engine on a thread of its own. Only that thread touches files and databases; the window only sees finished results.
 class Worker : public Backend {
 public:
-    Worker(App& app, std::filesystem::path data, std::filesystem::path rekordbox, std::filesystem::path serato);
+    Worker(App& app, std::filesystem::path data, std::filesystem::path rekordbox, std::filesystem::path serato, std::string releases = djsync::kReleases);
     ~Worker() override;
     ui::Place place;                  // of the window, kept with the settings
 
@@ -42,6 +43,13 @@ public:
     void look_again() override;
     void start_with_windows(bool on) override;
     void settings_changed() override;
+    void look_for_update() override;
+    void fetch_update() override;
+    void stop_update() override;
+    void finish_update() override;
+    void open_release(const std::string& version) override;
+    enum class Restart { no, window, tray };
+    Restart restart = Restart::no;    // after the end: the new exe is in place
     void drives_changed();            // window thread
     void shut_down();                 // finishes the file being written and stops; safe to call twice
 
@@ -70,6 +78,11 @@ private:
     void watch_folders();
     void auto_sync(int64_t folder);   // window thread: after a check that a change called for
     void changed(int64_t folder);     // window thread; 0: the rekordbox library
+    // Updates have a thread of their own: a slow connection must never hold up a sync.
+    enum class Task { none, look, fetch, swap };
+    void update_loop();
+    void update_now(Task t, const std::string& version, bool asked);
+    void give(Task t);
     std::string saved() const;        // the settings as text; window thread
     void load();
 
@@ -101,6 +114,17 @@ private:
     std::map<int64_t, std::string> tried_; // what the last automatic sync of a folder set out to do; window thread
     std::atomic<bool> auto_ = false;
     std::unique_ptr<djsync::Watcher> watcher_; // worker thread
+
+    const std::string releases_;
+    std::string was_;                 // the version that ran here before
+    std::atomic<bool> looks_ = true;
+    std::mutex update_lock_;          // guards the next three
+    std::condition_variable update_more_;
+    Task task_ = Task::none;
+    std::string task_version_;
+    bool update_quit_ = false;
+    void* stop_update_ = nullptr;     // a Win32 event: give up the connection
+    std::thread updates_;
 };
 
 } // namespace app

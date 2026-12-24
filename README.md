@@ -5,7 +5,7 @@ DJSync keeps your hot cues the same in Serato DJ Pro and rekordbox, in both dire
 ![A music folder in DJSync. Each track shows its Serato cues above its rekordbox cues.](docs/images/library.png)
 
 - One exe. No installer and no admin rights.
-- Everything stays on your PC. DJSync makes no network connection of any kind.
+- Your music and cues stay on your PC. There is no account and no tracking. DJSync goes online only to ask GitHub for a newer version, and you can turn that off.
 - It shows every change before the first sync, and it makes a backup before each one.
 
 DJSync is not affiliated with Serato or AlphaTheta.
@@ -38,6 +38,17 @@ After that:
 - If Serato is open, load a track again to see its new cues.
 
 ![The small window next to the clock](docs/images/tray.png)
+
+## Updates
+
+When there is a new version, DJSync shows it when you open it. **Update** downloads it, checks it, and restarts DJSync in a few seconds. **Later** puts it away, and a small **Update available** button stays at the top of the window.
+
+![A small notice about a new version, with the buttons What's new, Later and Update](docs/images/update.png)
+
+- Your libraries, settings and backups stay as they are.
+- A running sync is finished first.
+- If the new version does not start, DJSync goes back to the one you had.
+- To turn this off, use **Look for updates** in Settings.
 
 ## When both programs changed the same cue
 
@@ -88,6 +99,14 @@ ctest --preset release -j 8
 ```
 
 The result is `out/x64/Release/DJSync.exe`. The tests use made-up files only.
+
+To publish a version, describe it in [CHANGELOG.md](CHANGELOG.md), commit, and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 0.2.0
+```
+
+It sets the version, tags it and pushes. GitHub builds it, runs the tests and publishes the exe, and DJSync offers it to everyone who has an older one.
 
 How the formats work and what was measured is in [docs/FORMATS.md](docs/FORMATS.md). The design is in [PLAN.md](PLAN.md).
 

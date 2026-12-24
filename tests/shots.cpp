@@ -203,6 +203,20 @@ int main(int argc, char** argv) {
         shot(p + "menu", 1280, 840, k, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(1090, 182); s.mouse(1000, 260); settle(s); });
         shot(p + "toast", 1280, 840, k, 1248, [&](Stage& s) { world(s); s.app.toast("2 tracks could not be written.", "Show"); s.app.settings.frame_times = true; settle(s); });
         shot(p + "fatal", 1280, 840, k, 0, [&](Stage& s) { s.app.fatal = "This data was saved by a newer version of DJSync."; settle(s); });
+        using U = app::Update;
+        const auto update = [&](U::Step step, auto&& more) { return [&, step, more](Stage& s) { page(Page::libraries)(s); s.app.offer_update("0.2.0"); s.app.fresh.step = step; more(s); s.run(1); }; };
+        shot(p + "update", 1280, 840, k, 1248, update(U::offered, [](Stage&) {}));
+        shot(p + "update-later", 1280, 840, k, 1248, update(U::offered, [](Stage& s) { s.run(0.5f); s.press(ImGuiKey_Escape); }));
+        shot(p + "update-fetching", 1280, 840, k, 1248, update(U::fetching, [](Stage& s) { s.app.fresh.done = 3250000; s.app.fresh.total = 5300736; }));
+        shot(p + "update-waiting", 1280, 840, k, 1248, update(U::ready, [](Stage& s) { s.view.on_sync(); }));
+        shot(p + "update-restarting", 1280, 840, k, 1248, update(U::swapping, [](Stage&) {}));
+        shot(p + "update-failed", 1280, 840, k, 1248, update(U::failed, [](Stage& s) { s.app.fresh.problem = "GitHub could not be reached. Check your internet connection, then try again"; }));
+        shot(p + "update-by-hand", 1280, 840, k, 1248, update(U::failed, [](Stage& s) { s.app.fresh.problem = "DJSync could not change the files in its own folder. Download the new version and put it there yourself"; s.app.fresh.by_hand = true; }));
+        shot(p + "update-library", 960, 620, k, 1248, [&](Stage& s) { chosen(s); s.app.offer_update("0.2.0"); s.app.toast("Tried again. The problem is still there."); s.run(1); });
+        shot(p + "update-first", 1280, 840, k, 0, first([](Stage& s) { s.app.offer_update("0.2.0"); }));
+        shot(p + "update-setup", 1280, 840, k, 0, one([](Stage& s) { s.backend.fill_preview(s.app); s.app.offer_update("0.2.0"); }));
+        shot(p + "update-setup-small", 960, 620, k, 0, one([](Stage& s) { s.backend.fill_preview(s.app); s.app.offer_update("0.2.0"); }));
+        shot(p + "update-settings", 1280, 840, k, 1248, [&](Stage& s) { page(Page::settings)(s); s.app.offer_update("0.2.0"); s.run(0.5f); s.press(ImGuiKey_Escape); ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true); s.press(ImGuiKey_Tab); s.run(0.6f); });
         for (auto [n, pg] : {std::pair{"libraries", Page::libraries}, {"conflicts", Page::conflicts}, {"history", Page::history}, {"settings", Page::settings}}) shot(p + "small-" + n, 960, 620, k, 1248, page(pg));
         shot(p + "small-setup", 960, 620, k, 0, one([](Stage&) {}));
         shot(p + "small-preview", 960, 620, k, 0, setup([](Stage& s) { s.backend.fill_preview(s.app); }));
@@ -227,6 +241,7 @@ int main(int argc, char** argv) {
         tray("synced", Popup::flyout, 90, quiet);
         tray("to-sync", Popup::flyout, 1248, [](Stage&) {});
         tray("syncing", Popup::flyout, 1248, [&](Stage& s) { settle(s); s.view.on_sync(); });
+        tray("update", Popup::flyout, 90, [&](Stage& s) { quiet(s); s.app.offer_update("0.2.0"); });
         tray("none", Popup::flyout, 0, [](Stage& s) { s.app.folders.clear(); });
         tray("waiting", Popup::flyout, 90, [&](Stage& s) { quiet(s); s.view.lib.queued = true; s.view.lib.waiting = 6; });
         tray("fatal", Popup::flyout, 0, [](Stage& s) { s.app.fatal = "This data was saved by a newer version of DJSync."; });
@@ -243,6 +258,8 @@ int main(int argc, char** argv) {
     shot("pressed-button", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.mouse(1180, 92); s.frame(); s.frame(); ImGui::GetIO().AddMouseButtonEvent(0, true); s.run(0.3f); });
     shot("focus-button", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); for (int i = 0; i < 6; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
     shot("focus-row", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); for (int i = 0; i < 6; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
+    for (int n : {1, 2, 3, 4}) shot("update-focus-" + std::to_string(n), 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.app.offer_update("0.2.0"); s.run(0.5f); for (int i = 0; i < n; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
+    shot("update-focus-first", 1280, 840, 1, 0, [&](Stage& s) { s.app.go(Page::libraries, false); s.app.folders.clear(); s.app.offer_update("0.2.0"); s.run(0.5f); for (int i = 0; i < 3; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
     shot("focus-toggle", 1280, 840, 1, 1248, [&](Stage& s) { page(Page::settings)(s); for (int i = 0; i < 12; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });
     shot("keys-list", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.click(300, 500); for (int i = 0; i < 14; i++) s.press(ImGuiKey_DownArrow); s.run(0.3f); });
     shot("filter-conflicts", 1280, 840, 1, 1248, [&](Stage& s) { settle(s); s.click(290, 162); s.run(0.6f); });

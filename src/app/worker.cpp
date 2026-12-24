@@ -12,6 +12,7 @@ namespace app {
 using namespace djsync;
 namespace fs = std::filesystem;
 
+constexpr auto kLookAgain = std::chrono::hours(24);
 constexpr int kQuiet = 4000; // ms without a change before an automatic sync
 
 namespace {
@@ -62,19 +63,23 @@ ConflictRow row(const TrackView& v, int slot, Program winner) {
 }
 }
 
-Worker::Worker(App& app, fs::path data, fs::path rekordbox, fs::path serato) : app_(app), data_(std::move(data)), given_(std::move(rekordbox)), given_serato_(std::move(serato)) {
+Worker::Worker(App& app, fs::path data, fs::path rekordbox, fs::path serato, std::string releases) : app_(app), data_(std::move(data)), given_(std::move(rekordbox)), given_serato_(std::move(serato)), releases_(std::move(releases)) {
     app_.backend = this;
     load();
     start_with_ = !given_.empty() ? given_ : wide(chosen_);
     serato_library_ = !given_serato_.empty() ? given_serato_ : wide(chosen_serato_);
     primary_ = app_.settings.primary;
     auto_ = app_.settings.auto_sync;
+    looks_ = app_.settings.look_for_updates;
+    app_.version = version_of(own_exe());
     app_.starts_with_windows = starts_with_windows();
     leave_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     add({Kind::quick, 0, nullptr, [this](const Job&) { start(); }});
+    stop_update_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     thread_ = std::thread([this] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); loop(); });
+    updates_ = std::thread([this] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); update_loop(); });
 }
-Worker::~Worker() { shut_down(); CloseHandle(leave_); }
+Worker::~Worker() { shut_down(); CloseHandle(leave_); CloseHandle(stop_update_); }
 void Worker::shut_down() {
     if (!thread_.joinable()) return;
     {
@@ -83,9 +88,12 @@ void Worker::shut_down() {
         jobs_.clear();
         if (now_.cancel) *now_.cancel = true; // what is being written is finished first
     }
+    { std::lock_guard g(update_lock_); update_quit_ = true; SetEvent(stop_update_); }
     SetEvent(leave_);
     more_.notify_all();
+    update_more_.notify_all();
     thread_.join();
+    updates_.join();
     for (Watch* w : {&rekordbox_, &serato_}) if (w->thread.joinable()) w->thread.join();
     std::error_code e;
     if (fs::exists(data_, e)) std::ofstream(data_ / "settings.txt", std::ios::binary) << saved();
@@ -279,7 +287,73 @@ void Worker::start() {
         app_.note = repairs;
         for (int64_t id : ids) { due_.insert(id); check(id); } // also what changed while DJSync was closed
         if (ids.empty()) find_music();
+        if (is_newer(app_.version, was_) && app_.shown()) app_.toast("DJSync was updated to " + app_.version + ".");
+        if (was_ != app_.version) { was_ = app_.version; settings_changed(); } // said once
     });
+}
+
+void Worker::give(Task t) {
+    { std::lock_guard g(update_lock_); task_ = t; task_version_ = app_.fresh.version; }
+    update_more_.notify_one();
+}
+void Worker::look_for_update() { app_.fresh = {Update::looking}; give(Task::look); }
+void Worker::fetch_update() { give(Task::fetch); }
+void Worker::finish_update() { give(Task::swap); }
+void Worker::stop_update() {
+    std::lock_guard g(update_lock_);
+    if (task_ == Task::fetch) task_ = Task::none; else SetEvent(stop_update_);
+}
+void Worker::open_release(const std::string& version) { ui::shell.later.push_back([page = releases_ + "/tag/v" + version] { ui::open_page(page); }); }
+
+void Worker::update_loop() {
+    // After an update the old exe is still there, and can be deleted once it has ended.
+    for (int i = 0; i < 100 && !clean_up_update(own_exe()); i++) if (WaitForSingleObject(leave_, 200) == WAIT_OBJECT_0) return;
+    if (looks_) update_now(Task::look, "", false);
+    for (;;) {
+        Task t = Task::none;
+        std::string version;
+        {
+            std::unique_lock g(update_lock_);
+            const bool asked = update_more_.wait_for(g, kLookAgain, [&] { return update_quit_ || task_ != Task::none; });
+            if (update_quit_) return;
+            if (asked) { t = std::exchange(task_, Task::none); version = task_version_; }
+            ResetEvent(stop_update_);
+        }
+        if (t != Task::none) update_now(t, version, true); else if (looks_) update_now(Task::look, "", false);
+    }
+}
+void Worker::update_now(Task t, const std::string& version, bool asked) {
+    try {
+        if (t == Task::look) {
+            const std::string v = newest_version(releases_, stop_update_);
+            tell([this, v, asked] {
+                if (is_newer(v, app_.version)) app_.offer_update(v);
+                else if (asked) app_.fresh = {Update::newest};
+            });
+        } else if (t == Task::fetch) {
+            auto last = std::chrono::steady_clock::time_point{};
+            djsync::fetch_update(releases_, version, own_exe(), stop_update_, [&](uint64_t done, uint64_t total) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now - last < std::chrono::milliseconds(30) && done != total) return;
+                last = now;
+                tell([this, done, total] { app_.fresh.done = done; app_.fresh.total = total; });
+            });
+            tell([this] { if (app_.fresh.step == Update::fetching) app_.fresh.step = Update::ready; });
+        } else {
+            swap_in_update(own_exe());
+            tell([this] { restart = app_.shown() ? Restart::window : Restart::tray; ui::shell.quit = true; });
+        }
+    } catch (const Cancelled&) {
+    } catch (const std::exception& e) {
+        if (!asked) return; // nobody is waiting for the answer, and the next look comes by itself
+        const auto* u = dynamic_cast<const UpdateError*>(&e);
+        tell([this, s = std::string(e.what()), by_hand = u && u->by_hand] {
+            if (app_.fresh.step == Update::offered) return; // it was cancelled meanwhile
+            app_.fresh.step = Update::failed;
+            app_.fresh.problem = s;
+            app_.fresh.by_hand = by_hand;
+        });
+    }
 }
 
 std::optional<SyncedFolder> Worker::folder_now(int64_t id) {
@@ -661,7 +735,7 @@ void Worker::open_licenses() {
 
 std::string Worker::saved() const {
     const auto& s = app_.settings;
-    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nrekordbox=" + chosen_ + "\nserato=" + chosen_serato_;
+    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nlook_for_updates=" + std::to_string(int(s.look_for_updates)) + "\nversion=" + app_.version + "\nrekordbox=" + chosen_ + "\nserato=" + chosen_serato_;
     return o + "\nwindow=" + std::to_string(place.x) + " " + std::to_string(place.y) + " " + std::to_string(place.w) + " " + std::to_string(place.h) + " " + std::to_string(int(place.maximized)) + "\n";
 }
 void Worker::load() {
@@ -677,12 +751,15 @@ void Worker::load() {
         else if (k == "auto_sync") app_.settings.auto_sync = n != 0;
         else if (k == "keep_in_tray") app_.settings.keep_in_tray = n != 0;
         else if (k == "knows_tray") app_.settings.knows_tray = n != 0;
+        else if (k == "look_for_updates") app_.settings.look_for_updates = n != 0;
+        else if (k == "version") was_ = v;
         else if (k == "rekordbox") chosen_ = v;
         else if (k == "serato") chosen_serato_ = v;
         else if (k == "window") { int m = 0; if (sscanf_s(v.c_str(), "%d %d %d %d %d", &place.x, &place.y, &place.w, &place.h, &m) == 5) place.maximized = m != 0; else place = {}; }
     }
 }
 void Worker::settings_changed() {
+    looks_ = app_.settings.look_for_updates;
     const bool s_auto = app_.settings.auto_sync;
     const bool other = primary_.exchange(app_.settings.primary) != app_.settings.primary;
     add({Kind::quick, 0, nullptr, [this, s = saved()](const Job&) {
