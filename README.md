@@ -1,6 +1,8 @@
-# DJSync
+# DJSync: sync hot cues between Serato and rekordbox
 
-DJSync keeps your hot cues the same in Serato DJ Pro and rekordbox, in both directions, on Windows. Set a cue in one program and it shows up in the other, with its position, name and color.
+DJSync is a free Windows app that copies hot cues from Serato DJ Pro to rekordbox and from rekordbox to Serato. Set a cue in one program and it shows up in the other, with its position, name and color.
+
+**[Download DJSync for Windows](https://frankymade.github.io/DJSync/)**
 
 ![A music folder in DJSync. Each track shows its Serato cues above its rekordbox cues.](docs/images/library.png)
 
@@ -12,7 +14,7 @@ DJSync is not affiliated with Serato or AlphaTheta.
 
 ## Install
 
-1. Download `DJSync.exe` from the [download page](https://frankymade.github.io/DJSync/) or from [Releases](https://github.com/frankymade/DJSync/releases). If there is no release yet, [build it](#build).
+1. Download `DJSync.exe` from the [download page](https://frankymade.github.io/DJSync/) or from [Releases](https://github.com/frankymade/DJSync/releases). You can also [build it](#build) yourself.
 2. Put it in any folder and open it. It is not signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
 3. To check the download first, compare it with the `.sha256` file next to it:
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DJSync: sync hot cues between Serato DJ Pro and rekordbox</title>
-<meta name="description" content="Free Windows app that keeps your hot cues the same in Serato DJ Pro and rekordbox, in both directions, with position, name and color. One exe, with a backup before every sync.">
+<meta name="description" content="Copy hot cues from Serato to rekordbox and from rekordbox to Serato, with position, name and color. Free Windows app with a backup before every sync.">
 <link rel="canonical" href="https://frankymade.github.io/DJSync/">
 <meta name="theme-color" content="#0d0d0f">
 <meta name="color-scheme" content="dark">
@@ -28,12 +28,15 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "DJSync",
-  "description": "Keeps hot cues the same in Serato DJ Pro and rekordbox, in both directions, with position, name and color.",
+  "description": "Copies hot cues from Serato DJ Pro to rekordbox and from rekordbox to Serato DJ Pro, with position, name and color.",
   "url": "https://frankymade.github.io/DJSync/",
   "applicationCategory": "MultimediaApplication",
   "operatingSystem": "Windows 10, Windows 11",
   "softwareVersion": "0.1.1",
   "downloadUrl": "https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe",
+  "releaseNotes": "https://github.com/frankymade/DJSync/releases/latest",
+  "sameAs": "https://github.com/frankymade/DJSync",
+  "image": "https://frankymade.github.io/DJSync/site/card.png",
   "screenshot": "https://frankymade.github.io/DJSync/site/library@2x.webp",
   "license": "https://github.com/frankymade/DJSync/blob/main/LICENSE",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -116,7 +119,8 @@ section { padding: 72px 0; }
 .facts { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0 48px; }
 .facts div { border-top: 1px solid var(--line); padding: 20px 0; }
 .facts dt { color: var(--text); font-weight: 600; }
-.facts dd { margin-top: 4px; }
+.facts dd, .answers p { margin-top: 4px; }
+.answers { margin-top: 32px; }
 .steps { list-style: none; padding: 0; counter-reset: step; }
 .steps li { counter-increment: step; position: relative; padding: 0 0 24px 48px; }
 .steps li::before { content: counter(step); position: absolute; left: 0; top: -1px; width: 28px; height: 28px; border-radius: 8px; background: var(--fill); color: var(--text); font-weight: 600; font-size: 14px; line-height: 28px; text-align: center; }
@@ -189,7 +193,7 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
         <span class="brand"><svg viewBox="0 0 11 18" aria-hidden="true"><rect width="4" height="12" rx="2"/><rect x="7" y="6" width="4" height="12" rx="2"/></svg>DJSync</span>
         <span class="says">Your hot cues, the same in Serato and rekordbox</span>
       </h1>
-      <p>Set a cue in one program and it shows up in the other, with its position, name and color. DJSync is a free Windows app for Serato DJ Pro and rekordbox, and it works in both directions.</p>
+      <p>Set a cue in one program and it shows up in the other, with its position, name and color. DJSync is a free Windows app that copies hot cues from Serato to rekordbox and from rekordbox to Serato.</p>
       <div class="actions">
         <a class="button main" href="https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
         <a class="button" href="https://github.com/frankymade/DJSync">View on GitHub</a>
@@ -199,9 +203,9 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
     <aside class="changes" aria-labelledby="changes">
       <h2 id="changes">Latest changes</h2>
       <ol>
-        <li><a href="https://github.com/frankymade/DJSync/commit/c4c7829"><span>Updates: a notice about new versions that downloads, checks and installs them</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
-        <li><a href="https://github.com/frankymade/DJSync/commit/8d28eae"><span>First-run setup, license texts, README and build workflow</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
-        <li><a href="https://github.com/frankymade/DJSync/commit/be8a83f"><span>Phase 4: tray icon, flyout, start with Windows and automatic sync</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
+        <li><a href="https://github.com/frankymade/DJSync/commit/3d4e438"><span>DJSync 0.1.1</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
+        <li><a href="https://github.com/frankymade/DJSync/commit/4e2b272"><span>Setup: Choose later opens DJSync without a music folder</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
+        <li><a href="https://github.com/frankymade/DJSync/commit/fa04dec"><span>Download page with pictures of every screen and the latest changes</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
       </ol>
       <a class="all" href="https://github.com/frankymade/DJSync/commits/main">See all changes on GitHub</a>
     </aside>
@@ -311,6 +315,20 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
           <li><b>Open it</b>It is not signed, so Windows may show &ldquo;Windows protected your PC&rdquo;. Choose More info, then Run anyway. To check the file first, compare it with its <a class="link" href="https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe.sha256">SHA-256</a>.</li>
           <li><b>Close rekordbox and start the first sync</b>If Serato is open, load a track again to see its new cues.</li>
         </ol>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Questions</h2>
+      <div class="facts answers">
+        <div><h3>Can I move my Serato hot cues to rekordbox?</h3><p>Yes. Choose your music folder and DJSync copies the cues of every track in it. The tracks have to be in your rekordbox collection already.</p></div>
+        <div><h3>Does it also work from rekordbox to Serato?</h3><p>Yes. Cues you set in rekordbox are written to the Serato tags in your music files, where Serato reads them.</p></div>
+        <div><h3>Are the cue colors the same?</h3><p>As close as they can be. rekordbox has 16 cue colors, so a Serato color becomes the closest one.</p></div>
+        <div><h3>Does it sync loops, beatgrids or playlists?</h3><p>No, only hot cues. DJSync leaves everything else as it is.</p></div>
+        <div><h3>Do I have to close rekordbox?</h3><p>Yes, for the cues that go to rekordbox. If it is open, they wait and are written when you close it.</p></div>
+        <div><h3>Is there a Mac version?</h3><p>No. DJSync runs on Windows only.</p></div>
       </div>
     </div>
   </section>
