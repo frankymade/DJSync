@@ -27,6 +27,12 @@ $now = [regex]::Match($text, 'project\(DJSync VERSION (\d+\.\d+\.\d+)').Groups[1
 if (-not $now) { Stop-Release "CMakeLists.txt has no version in it." }
 if ([version]$Version -lt [version]$now) { Stop-Release "CMakeLists.txt already says $now. The new version cannot be lower." }
 
+# The download page says the version too, in what people see and in what search engines read.
+$page = "$PWD\index.html"
+$html = [IO.File]::ReadAllText($page)
+$shown = '(?<=<span class="version">|"softwareVersion": ")\d+\.\d+\.\d+'
+if ([regex]::Matches($html, $shown).Count -ne 3) { Stop-Release "index.html should have the version in 3 places." }
+
 $notes = & "$PSScriptRoot\release_notes.ps1" $Version
 if (-not $notes) { Stop-Release "CHANGELOG.md has nothing under ""## $Version"". Write what changed there and commit it." }
 
@@ -34,10 +40,9 @@ Write-Host "DJSync $Version`n`n$notes`n"
 if ($DryRun) { Write-Host 'Everything is ready. Nothing was changed.'; exit 0 }
 if (-not $Yes -and (Read-Host 'Publish this to everyone? (y/n)') -ne 'y') { Stop-Release 'Nothing was changed.' }
 
-if ($Version -ne $now) {
-    [IO.File]::WriteAllText($cmake, $text.Replace("project(DJSync VERSION $now", "project(DJSync VERSION $Version"))
-    Invoke-Git commit --quiet -m "DJSync $Version" -- CMakeLists.txt
-}
+[IO.File]::WriteAllText($cmake, $text.Replace("project(DJSync VERSION $now", "project(DJSync VERSION $Version"))
+[IO.File]::WriteAllText($page, [regex]::Replace($html, $shown, $Version))
+if (Invoke-Git status --porcelain) { Invoke-Git commit --quiet -m "DJSync $Version" -- CMakeLists.txt index.html }
 Invoke-Git tag "v$Version"
 Invoke-Git push --quiet --atomic origin main "v$Version"
 Write-Host "Pushed. In about 10 minutes it is on https://github.com/frankymade/DJSync/releases, if all tests pass."

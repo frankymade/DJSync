@@ -12,7 +12,7 @@ DJSync is not affiliated with Serato or AlphaTheta.
 
 ## Install
 
-1. Download `DJSync.exe` from [Releases](https://github.com/frankymade/DJSync/releases). If there is no release yet, [build it](#build).
+1. Download `DJSync.exe` from the [download page](https://frankymade.github.io/DJSync/) or from [Releases](https://github.com/frankymade/DJSync/releases). If there is no release yet, [build it](#build).
 2. Put it in any folder and open it. It is not signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
 3. To check the download first, compare it with the `.sha256` file next to it:
 
@@ -106,7 +106,9 @@ To publish a version, describe it in [CHANGELOG.md](CHANGELOG.md), commit, and r
 powershell -ExecutionPolicy Bypass -File tools\release.ps1 0.2.0
 ```
 
-It sets the version, tags it and pushes. GitHub builds it, runs the tests and publishes the exe, and DJSync offers it to everyone who has an older one.
+It sets the version (also on the download page), tags it and pushes. GitHub builds it, runs the tests and publishes the exe, and DJSync offers it to everyone who has an older one.
+
+The download page is [index.html](index.html). GitHub Pages shows it from the `main` branch, so a push to `main` updates it. [tools/make_site.py](tools/make_site.py) makes its pictures.
 
 How the formats work and what was measured is in [docs/FORMATS.md](docs/FORMATS.md). The design is in [PLAN.md](PLAN.md).
 

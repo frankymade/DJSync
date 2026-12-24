@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DJSync: sync hot cues between Serato DJ Pro and rekordbox</title>
+<meta name="description" content="Free Windows app that keeps your hot cues the same in Serato DJ Pro and rekordbox, in both directions, with position, name and color. One exe, with a backup before every sync.">
+<link rel="canonical" href="https://frankymade.github.io/DJSync/">
+<meta name="theme-color" content="#0d0d0f">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DJSync">
+<meta property="og:title" content="DJSync: sync hot cues between Serato DJ Pro and rekordbox">
+<meta property="og:description" content="Set a cue in one program and it shows up in the other. Free, for Windows.">
+<meta property="og:url" content="https://frankymade.github.io/DJSync/">
+<meta property="og:image" content="https://frankymade.github.io/DJSync/site/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The DJSync window: tracks with their Serato cues above their rekordbox cues">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="site/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="site/icon-180.png">
+<link rel="preload" href="site/Sora-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="site/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="site/Inter-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "DJSync",
+  "description": "Keeps hot cues the same in Serato DJ Pro and rekordbox, in both directions, with position, name and color.",
+  "url": "https://frankymade.github.io/DJSync/",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "softwareVersion": "0.1.0",
+  "downloadUrl": "https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe",
+  "screenshot": "https://frankymade.github.io/DJSync/site/library@2x.webp",
+  "license": "https://github.com/frankymade/DJSync/blob/main/LICENSE",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<style>
+@font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(site/Inter-Regular.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url(site/Inter-SemiBold.woff2) format("woff2"); }
+@font-face { font-family: Sora; font-weight: 600; font-display: swap; src: url(site/Sora-SemiBold.woff2) format("woff2"); }
+/* Arial with the measures of the real fonts, so nothing moves when those arrive. */
+@font-face { font-family: "Inter before"; font-weight: 400; src: local("Arial"); size-adjust: 106.93%; ascent-override: 90.6%; descent-override: 22.56%; line-gap-override: 0%; }
+@font-face { font-family: "Inter before"; font-weight: 600; src: local("Arial Bold"); size-adjust: 101.25%; ascent-override: 95.68%; descent-override: 23.82%; line-gap-override: 0%; }
+@font-face { font-family: "Sora before"; font-weight: 600; src: local("Arial Bold"); size-adjust: 105.27%; ascent-override: 92.15%; descent-override: 27.55%; line-gap-override: 0%; }
+
+/* The colors, corners and controls of the app (src/ui/theme.hpp). */
+:root {
+  --canvas: #0d0d0f; --surface: #161619; --raised: #1c1c20;
+  --line: #222226; --line-hover: #3a3a42; --fill: #242428;
+  --text: #fff; --soft: #c4c4ca; --muted: #8e8e97;
+  --glow: 255 255 255;
+  --edge: 24px;
+}
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--canvas); -webkit-text-size-adjust: 100%; scrollbar-color: var(--line-hover) var(--canvas); }
+body { color: var(--soft); font: 400 16px/26px Inter, "Inter before", sans-serif; overflow-x: hidden; }
+img { display: block; }
+a { color: inherit; }
+h1, h2, .brand { font-family: Sora, "Sora before", sans-serif; font-weight: 600; color: var(--text); }
+h2 { font-size: 30px; line-height: 38px; letter-spacing: -.015em; text-wrap: balance; }
+h3 { font-size: 16px; line-height: 24px; font-weight: 600; color: var(--text); }
+:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 8px; }
+::selection { background: rgb(255 255 255 / .2); }
+.wrap { width: min(1120px, 100% - var(--edge) * 2); margin-inline: auto; }
+
+/* Start */
+.start { position: relative; padding: 104px 0 72px; }
+.start::before { content: ""; position: absolute; z-index: -1; inset: -160px 0 -520px; background:
+  radial-gradient(760px 480px at calc(50% - 330px) 340px, rgb(var(--glow) / 0.120) 0%, rgb(var(--glow) / 0.089) 16%, rgb(var(--glow) / 0.060) 32%, rgb(var(--glow) / 0.035) 48%, rgb(var(--glow) / 0.016) 64%, rgb(var(--glow) / 0.005) 80%, transparent),
+  radial-gradient(1100px 560px at 50% 760px, rgb(var(--glow) / 0.130) 0%, rgb(var(--glow) / 0.096) 16%, rgb(var(--glow) / 0.065) 32%, rgb(var(--glow) / 0.038) 48%, rgb(var(--glow) / 0.017) 64%, rgb(var(--glow) / 0.005) 80%, transparent); pointer-events: none; }
+.start .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 72px; align-items: center; }
+.brand { display: flex; align-items: center; gap: .24em; font-size: 76px; line-height: 1; letter-spacing: -.03em; text-shadow: 0 0 44px rgb(var(--glow) / .38); }
+.brand svg { height: .8em; width: auto; overflow: visible; fill: #fff; filter: drop-shadow(0 0 14px rgb(var(--glow) / .5)); }
+h1 .says { display: block; margin-top: 28px; font-size: 27px; line-height: 36px; letter-spacing: -.015em; text-wrap: balance; }
+.start p { margin-top: 14px; max-width: 52ch; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 20px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-weight: 600; font-size: 16px; text-decoration: none; transition: background-color .12s ease-out, border-color .12s ease-out, box-shadow .2s ease-out, transform .1s ease-out; }
+.button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.button.main { background: #fff; border-color: #fff; color: var(--canvas); box-shadow: 0 0 36px rgb(var(--glow) / .24); }
+.button:active { transform: scale(.98); }
+.small { font-size: 14px; line-height: 22px; color: var(--muted); }
+.start .small { margin-top: 16px; }
+
+/* Latest changes */
+.changes { border: 1px solid var(--line); border-radius: 12px; background: rgb(22 22 25 / .86); box-shadow: 0 0 80px rgb(var(--glow) / .05), inset 0 1px 0 rgb(255 255 255 / .05); padding: 8px; }
+.changes h2 { font: 600 14px/20px Inter, "Inter before", sans-serif; letter-spacing: 0; padding: 12px 14px 10px; }
+.changes ol { list-style: none; padding: 0; }
+.changes li + li { border-top: 1px solid var(--line); }
+.changes a { display: block; padding: 13px 14px; border-radius: 8px; font-size: 14px; line-height: 20px; color: var(--text); text-decoration: none; transition: background-color .12s ease-out; }
+.changes a span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.changes time { display: block; margin-top: 3px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.changes .all { color: var(--muted); border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+
+/* Pictures of the app */
+.window { position: relative; }
+.window > div { border-radius: 12px; overflow: auto hidden; background: var(--canvas); box-shadow: 0 0 0 1px var(--line-hover), 0 0 28px rgb(var(--glow) / .05), 0 0 130px rgb(var(--glow) / .09); scrollbar-width: thin; }
+.window img { width: 100%; height: auto; }
+figcaption { margin-top: 16px; font-size: 14px; line-height: 22px; color: var(--muted); }
+section { padding: 72px 0; }
+.head { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px 48px; align-items: start; margin-bottom: 36px; }
+.head p { padding-top: 6px; }
+.beside { display: grid; grid-template-columns: minmax(0, 1fr) 700px; gap: 56px; align-items: center; margin-bottom: 56px; }
+.beside p { margin-top: 16px; }
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; align-items: start; }
+.trio img { width: 100%; height: auto; border-radius: 12px; box-shadow: 0 0 70px rgb(var(--glow) / .08); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 24px; margin-top: 36px; }
+.grid a { display: block; border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 0 0 60px rgb(var(--glow) / .035); overflow: hidden; cursor: zoom-in; transition: box-shadow .2s ease-out; }
+.grid img { width: 100%; height: auto; }
+
+/* Facts and steps */
+.facts { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0 48px; }
+.facts div { border-top: 1px solid var(--line); padding: 20px 0; }
+.facts dt { color: var(--text); font-weight: 600; }
+.facts dd { margin-top: 4px; }
+.steps { list-style: none; padding: 0; counter-reset: step; }
+.steps li { counter-increment: step; position: relative; padding: 0 0 24px 48px; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: -1px; width: 28px; height: 28px; border-radius: 8px; background: var(--fill); color: var(--text); font-weight: 600; font-size: 14px; line-height: 28px; text-align: center; }
+.steps b { display: block; color: var(--text); font-weight: 600; }
+.last { position: relative; padding: 112px 0 120px; text-align: center; }
+.last::before { content: ""; position: absolute; z-index: -1; inset: -120px 0 0; background: radial-gradient(700px 380px at 50% 58%, rgb(var(--glow) / 0.130) 0%, rgb(var(--glow) / 0.096) 16%, rgb(var(--glow) / 0.065) 32%, rgb(var(--glow) / 0.038) 48%, rgb(var(--glow) / 0.017) 64%, rgb(var(--glow) / 0.005) 80%, transparent); pointer-events: none; }
+.last .brand { justify-content: center; font-size: 56px; }
+.last .actions { justify-content: center; }
+.last .small { margin-top: 16px; }
+footer { border-top: 1px solid var(--line); padding: 32px 0 48px; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 48px; }
+footer p { max-width: 66ch; }
+footer nav { display: flex; gap: 24px; }
+footer nav a { padding: 9px 0; margin: -9px 0; }
+.link { white-space: nowrap; }
+footer nav a, .link { color: var(--soft); text-underline-offset: 4px; text-decoration-color: var(--line-hover); }
+
+/* A picture at its full size */
+dialog { margin: auto; padding: 0; border: 1px solid var(--line-hover); border-radius: 12px; background: var(--canvas); max-width: min(1440px, 100vw - 32px); max-height: calc(100dvh - 32px); overflow: auto; box-shadow: 0 0 140px rgb(var(--glow) / .12); }
+dialog::backdrop { background: rgb(0 0 0 / .82); }
+dialog button { display: block; padding: 0; border: 0; background: none; cursor: zoom-out; }
+dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
+
+@media (hover: hover) {
+  .button:hover { background: var(--raised); border-color: var(--line-hover); }
+  .button.main:hover { background: #e4e4e8; border-color: #e4e4e8; box-shadow: 0 0 56px rgb(var(--glow) / .36); }
+  .changes a:hover { background: rgb(255 255 255 / .045); }
+  .changes .all:hover, footer nav a:hover, .link:hover { color: var(--text); }
+  .grid a:hover { box-shadow: 0 0 0 1px var(--line-hover), 0 0 70px rgb(var(--glow) / .11); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* The second cue moves over to where the first one is, as in a sync. */
+  h1 .brand rect + rect { animation: over .7s cubic-bezier(.3, 1.35, .5, 1) .15s backwards; }
+  @keyframes over { from { transform: translate(-7px, -6px); opacity: 0; } }
+}
+@media (max-width: 1140px) {
+  .start .wrap { grid-template-columns: minmax(0, 1fr) 340px; gap: 48px; }
+  .beside { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .beside .window { max-width: 700px; }
+}
+@media (max-width: 860px) {
+  .start { padding: 64px 0 48px; }
+  .start .wrap { grid-template-columns: minmax(0, 1fr); gap: 48px; }
+  .start::before { background: radial-gradient(560px 460px at 50% 300px, rgb(var(--glow) / 0.130) 0%, rgb(var(--glow) / 0.096) 16%, rgb(var(--glow) / 0.065) 32%, rgb(var(--glow) / 0.038) 48%, rgb(var(--glow) / 0.017) 64%, rgb(var(--glow) / 0.005) 80%, transparent); }
+  .head { grid-template-columns: minmax(0, 1fr); margin-bottom: 28px; }
+  .head p { padding-top: 0; }
+  .trio { grid-template-columns: minmax(0, 360px); justify-content: center; }
+}
+@media (max-width: 760px) {
+  .wide img { width: 780px; }  /* slides sideways, so the text in it can be read */
+}
+@media (max-width: 600px) {
+  :root { --edge: 16px; }
+  .brand { font-size: 60px; }
+  .last .brand { font-size: 48px; }
+  h1 .says { font-size: 23px; line-height: 31px; }
+  h2 { font-size: 25px; line-height: 33px; }
+  section { padding: 48px 0; }
+  .start .actions .button { flex: 1 1 100%; }
+  .grid, .facts { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+
+<header class="start">
+  <div class="wrap">
+    <div>
+      <h1>
+        <span class="brand"><svg viewBox="0 0 11 18" aria-hidden="true"><rect width="4" height="12" rx="2"/><rect x="7" y="6" width="4" height="12" rx="2"/></svg>DJSync</span>
+        <span class="says">Your hot cues, the same in Serato and rekordbox</span>
+      </h1>
+      <p>Set a cue in one program and it shows up in the other, with its position, name and color. DJSync is a free Windows app for Serato DJ Pro and rekordbox, and it works in both directions.</p>
+      <div class="actions">
+        <a class="button main" href="https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
+        <a class="button" href="https://github.com/frankymade/DJSync">View on GitHub</a>
+      </div>
+      <p class="small">Version <span class="version">0.1.0</span>, 5 MB. Windows 10 and 11, 64-bit.</p>
+    </div>
+    <aside class="changes" aria-labelledby="changes">
+      <h2 id="changes">Latest changes</h2>
+      <ol>
+        <li><a href="https://github.com/frankymade/DJSync/commit/c4c7829"><span>Updates: a notice about new versions that downloads, checks and installs them</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
+        <li><a href="https://github.com/frankymade/DJSync/commit/8d28eae"><span>First-run setup, license texts, README and build workflow</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
+        <li><a href="https://github.com/frankymade/DJSync/commit/be8a83f"><span>Phase 4: tray icon, flyout, start with Windows and automatic sync</span><time datetime="2026-12-24">Dec 24, 2026</time></a></li>
+      </ol>
+      <a class="all" href="https://github.com/frankymade/DJSync/commits/main">See all changes on GitHub</a>
+    </aside>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <figure class="window wide">
+      <div><img src="site/library.webp" srcset="site/library.webp 1x, site/library@2x.webp 2x" width="1120" height="720" fetchpriority="high" alt="A music folder in DJSync. Every track has two lines with colored cues, one for Serato and one for rekordbox. Below the list, all cues of the chosen track with their names and times."></div>
+      <figcaption>Every track shows its Serato cues above its rekordbox cues. The faded ones are what the next sync adds.</figcaption>
+    </figure>
+  </div>
+
+  <section>
+    <div class="wrap">
+      <div class="beside">
+        <div>
+          <h2>See what changes before anything is written</h2>
+          <p>On the first start, DJSync finds both libraries and suggests your music folder. Then it lists every cue it would add, so you decide before the first sync.</p>
+        </div>
+        <figure class="window">
+          <div><img src="site/found.webp" srcset="site/found.webp 1x, site/found@2x.webp 2x" width="700" height="480" loading="lazy" alt="The first screen of DJSync, with the Serato and the rekordbox library found"></div>
+        </figure>
+      </div>
+      <figure class="window wide">
+        <div><img src="site/review.webp" srcset="site/review.webp 1x, site/review@2x.webp 2x" width="1120" height="720" loading="lazy" alt="The review: 1,248 tracks, 138 cues to rekordbox, 64 cues to Serato and 13 conflicts, with a list of the tracks that change"></div>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="head">
+        <h2>Changed the same cue in both programs?</h2>
+        <p>Your main program wins, and you choose which one that is. For any single cue you can switch to the other version here.</p>
+      </div>
+      <figure class="window wide">
+        <div><img src="site/conflicts.webp" srcset="site/conflicts.webp 1x, site/conflicts@2x.webp 2x" width="1120" height="640" loading="lazy" alt="The Conflicts screen: for each cue its time in Serato and in rekordbox, and a switch between the two"></div>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="head">
+        <h2>Undo any of the last 20 syncs</h2>
+        <p>Before each sync, DJSync saves the old cues of every file it will change and a full copy of the rekordbox library. Restore puts them back. A restore can be undone too.</p>
+      </div>
+      <figure class="window wide">
+        <div><img src="site/history.webp" srcset="site/history.webp 1x, site/history@2x.webp 2x" width="1120" height="640" loading="lazy" alt="The History screen: a list of syncs by day, each with a Restore button"></div>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="head">
+        <h2>Leave it running next to the clock</h2>
+        <p>Turn on automatic sync and your cues move over a few seconds after you change them. While rekordbox is open, its cues wait. DJSync writes them when you close it.</p>
+      </div>
+      <div class="trio">
+        <img src="site/tray-syncing.webp" srcset="site/tray-syncing.webp 1x, site/tray-syncing@2x.webp 2x" width="360" height="132" loading="lazy" alt="The small window next to the clock during a sync, with its progress and a Stop button">
+        <img src="site/tray-waiting.webp" srcset="site/tray-waiting.webp 1x, site/tray-waiting@2x.webp 2x" width="360" height="204" loading="lazy" alt="The small window: 6 cues wait for rekordbox to be closed">
+        <img src="site/tray-synced.webp" srcset="site/tray-synced.webp 1x, site/tray-synced@2x.webp 2x" width="360" height="132" loading="lazy" alt="The small window: everything is in sync">
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>More of the app</h2>
+      <div class="grid">
+        <figure><a href="site/folder-full.webp"><img src="site/folder.webp" srcset="site/folder.webp 1x, site/folder@2x.webp 2x" width="548" height="313" loading="lazy" alt="Choosing a music folder. The suggested ones show how many of their tracks each program knows."></a><figcaption>It suggests the folders that hold most of your tracks.</figcaption></figure>
+        <figure><a href="site/syncing-full.webp"><img src="site/syncing.webp" srcset="site/syncing.webp 1x, site/syncing@2x.webp 2x" width="548" height="313" loading="lazy" alt="A sync in progress. Tracks turn to Synced one after the other."></a><figcaption>A sync in progress. You can stop it at any time.</figcaption></figure>
+        <figure><a href="site/libraries-full.webp"><img src="site/libraries.webp" srcset="site/libraries.webp 1x, site/libraries@2x.webp 2x" width="548" height="313" loading="lazy" alt="Three music folders, each with its state and a Sync button"></a><figcaption>Sync several music folders, each by itself.</figcaption></figure>
+        <figure><a href="site/waiting-full.webp"><img src="site/waiting.webp" srcset="site/waiting.webp 1x, site/waiting@2x.webp 2x" width="548" height="313" loading="lazy" alt="A notice says that rekordbox is open and that DJSync adds its cues when it is closed"></a><figcaption>It tells you when rekordbox has to be closed first.</figcaption></figure>
+        <figure><a href="site/settings-full.webp"><img src="site/settings.webp" srcset="site/settings.webp 1x, site/settings@2x.webp 2x" width="548" height="313" loading="lazy" alt="Settings: main program, automatic sync, where the libraries are, and backups"></a><figcaption>Choose your main program and turn on automatic sync.</figcaption></figure>
+        <figure><a href="site/update-full.webp"><img src="site/update.webp" srcset="site/update.webp 1x, site/update@2x.webp 2x" width="548" height="313" loading="lazy" alt="A notice about a new version, with the buttons What's new, Later and Update"></a><figcaption>New versions install with one click.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="head">
+        <h2>What it works with</h2>
+        <p>If DJSync meets a rekordbox library or a music file it does not know, it leaves it alone and tells you why.</p>
+      </div>
+      <dl class="facts">
+        <div><dt>Programs</dt><dd>Checked with Serato DJ Pro 5.0.0 and rekordbox 6.8.5.</dd></div>
+        <div><dt>Cues</dt><dd>Hot cues on pads A to H, with position, name and color. Loops and memory cues stay as they are and are not synced.</dd></div>
+        <div><dt>Music files</dt><dd>MP3, WAV, AIFF, FLAC, and M4A with AAC at 44.1 kHz. Apple Lossless is skipped. Only the cue tags change, never the audio.</dd></div>
+        <div><dt>Windows</dt><dd>Made for Windows 10 (1809 or later) and Windows 11, 64-bit. Tested on Windows 10 22H2.</dd></div>
+        <div><dt>Privacy</dt><dd>There is no account and no tracking. DJSync goes online only to ask GitHub for a newer version, and you can turn that off.</dd></div>
+        <div><dt>Price</dt><dd>Free and open source under the MIT license.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="head">
+        <h2>Install</h2>
+        <ol class="steps">
+          <li><b>Download DJSync.exe</b>Put it in any folder. There is no installer and it needs no admin rights.</li>
+          <li><b>Open it</b>It is not signed, so Windows may show &ldquo;Windows protected your PC&rdquo;. Choose More info, then Run anyway. To check the file first, compare it with its <a class="link" href="https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe.sha256">SHA-256</a>.</li>
+          <li><b>Close rekordbox and start the first sync</b>If Serato is open, load a track again to see its new cues.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <div class="last">
+    <div class="wrap">
+      <p class="brand"><svg viewBox="0 0 11 18" aria-hidden="true"><rect width="4" height="12" rx="2"/><rect x="7" y="6" width="4" height="12" rx="2"/></svg>DJSync</p>
+      <div class="actions">
+        <a class="button main" href="https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
+      </div>
+      <p class="small">Version <span class="version">0.1.0</span>, 5 MB. Windows 10 and 11, 64-bit.</p>
+    </div>
+  </div>
+</main>
+
+<footer class="small">
+  <div class="wrap">
+    <p>DJSync is not affiliated with Serato or AlphaTheta. Serato is a trademark of Serato Limited. rekordbox is a trademark of AlphaTheta Corporation. The tracks in the pictures are made up.</p>
+    <nav aria-label="More">
+      <a href="https://github.com/frankymade/DJSync">GitHub</a>
+      <a href="https://github.com/frankymade/DJSync/releases">All versions</a>
+      <a href="https://github.com/frankymade/DJSync/blob/main/LICENSE">License</a>
+    </nav>
+  </div>
+</footer>
+
+<dialog aria-label="Picture"><button type="button" aria-label="Close the picture"><img alt=""></button></dialog>
+
+<script>
+// The three newest pushes. The ones in the page stay if GitHub does not answer.
+(async () => {
+  const key = 'djsync-changes', old = 15 * 60e3;
+  let list;
+  try { const kept = JSON.parse(localStorage.getItem(key)); if (Date.now() - kept.at < old) list = kept.list; } catch {}
+  try {
+    if (!list) {
+      const answer = await fetch('https://api.github.com/repos/frankymade/DJSync/commits?per_page=3');
+      if (!answer.ok) return;
+      list = (await answer.json()).map(c => ({ name: c.commit.message.split('\n')[0], date: c.commit.committer.date, id: c.sha }));
+      try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), list })); } catch {}
+    }
+    document.querySelectorAll('.changes li a').forEach((a, i) => {
+      const c = list[i];
+      if (!c || !/^[0-9a-f]{40}$/.test(c.id)) return;
+      a.href = 'https://github.com/frankymade/DJSync/commit/' + c.id;
+      a.querySelector('span').textContent = c.name;
+      const time = a.querySelector('time');
+      time.dateTime = c.date;
+      time.textContent = new Date(c.date).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    });
+  } catch {}
+})();
+
+// Pictures open at full size on the page. Without this they open as files.
+const view = document.querySelector('dialog'), big = view.querySelector('img');
+document.querySelectorAll('.grid a').forEach(a => a.addEventListener('click', e => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  const small = a.querySelector('img');
+  big.src = a.href; big.alt = small.alt; big.width = 2240; big.height = 1280;
+  view.showModal();
+}));
+view.addEventListener('click', () => view.close());
+</script>
+</body>
+</html>

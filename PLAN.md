@@ -143,6 +143,10 @@ Open:
 - An update from a real GitHub release. Until there is one, it is tested against a small server on the same PC.
 - The exe is not signed. The SHA-256 comes from the same release as the exe, so it finds damage, not a stolen GitHub account.
 
+## Download page
+
+`index.html` and `site/`, shown by GitHub Pages from the root of `main`. One hand-written file with the app's colors, fonts and corners, and no framework. The pictures come from `djsync-shots` at the exact size they are shown at, so they stay sharp. The three newest pushes are written into the page and refreshed from GitHub when it answers. `tools/release.ps1` updates the version on it.
+
 ## Known risks
 
 | Risk | Handling |

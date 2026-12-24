@@ -221,16 +221,47 @@ int main(int argc, char** argv) {
         shot(p + "small-setup", 960, 620, k, 0, one([](Stage&) {}));
         shot(p + "small-preview", 960, 620, k, 0, setup([](Stage& s) { s.backend.fill_preview(s.app); }));
     }
-    // The flyout and the menu of the tray icon, over a dark and a light desktop.
+    // The pictures of the download page, at the size they have there and at twice that size: djsync-shots <folder> site-
+    auto tidy = [](Stage& s) {
+        auto& b = s.backend.add("Techno", "D:\\Music\\Techno", 634);
+        auto& c = s.backend.add("Weddings", "D:\\Music\\Weddings", 90);
+        for (auto* v : {&b, &c}) { for (auto& t : v->lib.tracks) { t.rekordbox = t.serato; t.to_serato = t.to_rekordbox = t.conflict = 0; t.state = State::synced; } v->changed(); }
+        s.backend.fill_lists();
+        for (auto& h : s.app.history) if (h.folder.size() > 12) h.folder = "Techno";
+        for (auto& t : s.view.lib.tracks) if (t.title.size() > 80) { t.title = "Last Train Home (Tomas Reyl Remix)"; t.artist = "Nora Falk"; }
+        for (auto& r : s.app.conflicts) if (r.title.size() > 80) { r.title = "Last Train Home (Tomas Reyl Remix)"; r.artist = "Nora Falk"; }
+        s.view.changed();
+    };
+    for (float k : {1.0f, 2.0f}) {
+        const std::string p = "site-" + std::to_string(int(k)) + "-";
+        const auto on = [&](Page pg) { return [&, pg](Stage& s) { tidy(s); s.app.go(pg, false); settle(s); }; };
+        const auto start = [&](Page pg, auto&& more) { return [&, pg, more](Stage& s) { s.app.go(pg, false); s.app.folders.clear(); more(s); s.run(1.5f); }; };
+        shot(p + "library", 1120, 720, k, 1248, [&](Stage& s) { tidy(s); s.app.conflicts.clear(); chosen(s); });
+        shot(p + "syncing", 1120, 640, k, 1248, [&](Stage& s) { tidy(s); s.app.conflicts.clear(); settle(s); s.view.on_sync(); s.run(1.2f); });
+        shot(p + "waiting", 1120, 640, k, 1248, [&](Stage& s) { tidy(s); s.app.conflicts.clear(); s.view.lib.notice = "rekordbox is open. You can sync now. DJSync adds the cues to rekordbox when you close it."; for (auto& t : s.view.lib.tracks) if (t.state == State::pending && !t.to_serato) t.state = State::waiting; s.view.changed(); settle(s); });
+        shot(p + "libraries", 1120, 640, k, 1248, on(Page::libraries));
+        shot(p + "conflicts", 1120, 640, k, 1248, on(Page::conflicts));
+        shot(p + "history", 1120, 640, k, 1248, on(Page::history));
+        shot(p + "settings", 1120, 640, k, 1248, on(Page::settings));
+        shot(p + "update", 1120, 640, k, 1248, [&](Stage& s) { on(Page::libraries)(s); s.app.offer_update("0.2.0"); s.run(1); });
+        shot(p + "found", 1120, 720, k, 0, start(Page::libraries, [](Stage&) {}));
+        shot(p + "folder", 1120, 720, k, 0, start(Page::setup, [](Stage&) {}));
+        shot(p + "review", 1120, 720, k, 0, start(Page::setup, [](Stage& s) {
+            s.backend.fill_preview(s.app);
+            for (auto& l : s.app.setup.lists) for (auto& r : l) if (r.title.size() > 90) r.title = "Last Train Home (Tomas Reyl Remix)  \xE2\x80\x93  Nora Falk";
+        }));
+    }
+    // The flyout and the menu of the tray icon, over a dark and a light desktop, and over the download page.
     using ui::Popup;
-    for (float k : {1.0f, 1.5f, 2.0f}) for (bool light : {false, true}) {
-        const std::string p = "tray-" + std::to_string(int(k * 100)) + (light ? "-light-" : "-dark-");
+    for (float k : {1.0f, 1.5f, 2.0f}) for (int over : {0, 1, 2}) {
+        const std::string p = over == 2 ? "site-" + std::to_string(int(k)) + "-tray-" : "tray-" + std::to_string(int(k * 100)) + (over == 1 ? "-light-" : "-dark-");
+        if (over == 2 && k == 1.5f) continue;
         auto tray = [&](const char* name, Popup what, int tracks, auto&& more) {
             const float edge = ui::size::flyout_shadow * 2;
             const int w = int((what == Popup::menu ? ui::size::menu_w : ui::size::flyout_w) + edge), h = int((what == Popup::menu ? ui::size::menu_pad * 2 + ui::size::menu_row * 4 : ui::size::flyout_h) + edge);
             shot(p + name, w, h, k, tracks, [&, what](Stage& s) {
                 s.app.started = true;
-                s.back = light ? IM_COL32(236, 236, 240, 255) : IM_COL32(34, 40, 52, 255);
+                s.back = over == 2 ? ui::color::canvas : over == 1 ? IM_COL32(236, 236, 240, 255) : IM_COL32(34, 40, 52, 255);
                 s.draw = [&s, what] { s.app.update(false); s.app.popup(what, {0, 0, float(s.w), float(s.h)}, false); };
                 more(s);
                 settle(s);
