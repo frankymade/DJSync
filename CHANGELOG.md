@@ -2,6 +2,10 @@
 
 Each version has a part here. Its text becomes the page that **What's new** opens in DJSync.
 
+## 0.1.1
+
+- **Choose later** in the setup: look around first and pick your music folder when you are ready.
+
 ## 0.1.0
 
 The first version.

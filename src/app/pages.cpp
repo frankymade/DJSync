@@ -106,8 +106,13 @@ void App::start(ImRect r) {
 void App::libraries(ImRect area) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     if (!started) return; // the first answer takes a moment; nothing flashes up before it
-    if (folders.empty()) { start(area); return; }
     const ImRect c = column(area);
+    if (put_off()) {
+        header(c, "Libraries", "Your music folders are listed here.", 0);
+        message({area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y}, icon::folder, "No music folder yet", "Choose one, and DJSync shows what would change before it writes anything.", "Choose music folder", [this] { go(Page::setup, !by_keyboard()); });
+        return;
+    }
+    if (folders.empty()) { start(area); return; }
     const int cues = waiting_cues();
     int ready = 0;
     for (auto& f : folders) ready += !busy(*f) && f->counts().cues > 0;
@@ -287,8 +292,15 @@ void App::setup_form(ImRect r) {
     cy = line("If the two differ, keep the cue from", "Only for pads where both programs have a cue. You can choose per cue later.", icon::sync, sw);
     if (const int i = segments("primary", {r.Max.x - sw, cy - k / 2}, s, 2, int(settings.primary)); i >= 0) { settings.primary = Program(i); backend->settings_changed(); }
     const float w = button_width("Check folder", icon::right), fy = y + px(size::page);
+    if (folders.empty()) {
+        // Its text stands at the edge of the column, like everything above it.
+        const float lx = r.Min.x - px(size::control_pad);
+        if (button("later", {lx, fy, lx + button_width("Choose later"), fy + k}, "Choose later", nullptr, Look::plain)) {
+            if (!settings.set_up_later) { settings.set_up_later = true; backend->settings_changed(); }
+            go(Page::libraries, !by_keyboard());
+        }
+    }
     if (button("check", {r.Max.x - w, fy, r.Max.x, fy + k}, "Check folder", icon::right, Look::primary, have)) backend->preview(setup.folder);
-    text(d, fonts.regular, type::body, r.Min.x, fy + k / 2, color::muted, "DJSync only reads for now.", r.GetWidth() - w - px(size::page) * 3);
 }
 
 void App::setup_result(ImRect r) {

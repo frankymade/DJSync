@@ -186,6 +186,7 @@ int main(int argc, char** argv) {
         shot(p + "first-small", 960, 620, k, 0, first([](Stage& s) { s.app.programs.rekordbox.file = "C:\\Users\\A person with a very long name\\AppData\\Roaming\\Some other folder that is in the way\\Pioneer\\rekordbox\\master.db"; }));
         shot(p + "setup", 1280, 840, k, 0, one([](Stage&) {}));
         shot(p + "setup-other", 1280, 840, k, 0, one([](Stage& s) { s.app.setup.folder = s.app.setup.own = "E:\\Archive\\Very long folder names\\That go on and on\\And on\\Until nobody can read them\\All of the music I have ever bought and then some more of it"; s.app.setup.chosen = true; }));
+        shot(p + "setup-put-off", 1280, 840, k, 0, one([](Stage& s) { s.app.settings.set_up_later = true; s.app.go(Page::libraries, false); }));
         shot(p + "setup-none", 1280, 840, k, 0, one([](Stage& s) { s.app.music.clear(); }));
         shot(p + "setup-looking", 1280, 840, k, 0, one([](Stage& s) { s.app.music.clear(); s.app.music_known = false; }));
         shot(p + "setup-later", 1280, 840, k, 0, setup([](Stage& s) { s.app.music.erase(s.app.music.begin()); }));

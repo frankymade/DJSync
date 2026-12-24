@@ -75,7 +75,7 @@ void App::title_bar(ImRect r) {
     d->AddRectFilled({x + bw + off, cy + off - bh / 2}, {x + bw * 2 + off, cy + off + bh / 2}, ink, px(radius::pill));
     float nx = text(d, fonts.display, type::brand, x + px(size::brand_x), cy, ink, "DJSync") + px(size::page);
     // Before there is anything to go to, this place says how far the setup is.
-    const bool steps = started && fatal.empty() && first_time() && (page_ == Page::libraries || page_ == Page::setup);
+    const bool steps = started && fatal.empty() && first_time() && !put_off() && (page_ == Page::libraries || page_ == Page::setup);
     if (steps) {
         const char* names[] = {"Your libraries", "Music folder", "Review"};
         const int at = page_ == Page::libraries ? 0 : setup.step == Preview::form ? 1 : 2;

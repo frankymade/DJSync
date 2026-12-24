@@ -735,7 +735,7 @@ void Worker::open_licenses() {
 
 std::string Worker::saved() const {
     const auto& s = app_.settings;
-    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nlook_for_updates=" + std::to_string(int(s.look_for_updates)) + "\nversion=" + app_.version + "\nrekordbox=" + chosen_ + "\nserato=" + chosen_serato_;
+    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nlook_for_updates=" + std::to_string(int(s.look_for_updates)) + "\nset_up_later=" + std::to_string(int(s.set_up_later)) + "\nversion=" + app_.version + "\nrekordbox=" + chosen_ + "\nserato=" + chosen_serato_;
     return o + "\nwindow=" + std::to_string(place.x) + " " + std::to_string(place.y) + " " + std::to_string(place.w) + " " + std::to_string(place.h) + " " + std::to_string(int(place.maximized)) + "\n";
 }
 void Worker::load() {
@@ -750,6 +750,7 @@ void Worker::load() {
         else if (k == "frame_times") app_.settings.frame_times = n != 0;
         else if (k == "auto_sync") app_.settings.auto_sync = n != 0;
         else if (k == "keep_in_tray") app_.settings.keep_in_tray = n != 0;
+        else if (k == "set_up_later") app_.settings.set_up_later = n != 0;
         else if (k == "knows_tray") app_.settings.knows_tray = n != 0;
         else if (k == "look_for_updates") app_.settings.look_for_updates = n != 0;
         else if (k == "version") was_ = v;

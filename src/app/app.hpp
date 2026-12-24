@@ -56,6 +56,7 @@ struct Settings {
     bool keep_in_tray = true;         // when the window is closed
     bool knows_tray = false;          // has been told about that
     bool look_for_updates = true;
+    bool set_up_later = false;        // no music folder yet, and that is fine
 };
 struct Dialog {
     std::string title, body, confirm, cancel = "Cancel";
@@ -161,6 +162,8 @@ private:
     void overlay();
     void start(ImRect r);             // until the first folder is added
     bool first_time() const { return folders.empty() && history.empty(); }
+    // The user left the setup without a folder. Without a rekordbox library the setup is still the place to be.
+    bool put_off() const { return folders.empty() && settings.set_up_later && !programs.rekordbox.file.empty() && programs.rekordbox.problem.empty(); }
     void sync_all();
     void flyout(ImRect area, bool from_top);
     void show(Page p, int64_t folder = 0); // brings the window up at this screen
