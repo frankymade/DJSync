@@ -469,6 +469,24 @@ TEST_CASE("only the M4A timing that was measured is used") {
     TempDir d;
     save(d.p / "a.m4a", m4a(true, 5));
     CHECK_THROWS_WITH(m4a_offset_ms(d.p / "a.m4a"), doctest::Contains("M4A"));
+    auto offset = [&](int skip, uint32_t rate, const char* codec, const char* extra = "") {
+        Bytes elst{0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 9}, mdhd(12), stsd(8);
+        put_be32(elst, uint32_t(skip)); put_be32(elst, 0x10000);
+        put_be32(mdhd, rate); mdhd.resize(24);
+        put(stsd, View(atom(codec, Bytes(28))));
+        Bytes media = atom("mdia", cat({atom("mdhd", mdhd), atom("minf", atom("stbl", atom("stsd", stsd)))})), text;
+        put(text, extra);
+        save(d.p / "b.m4a", cat({atom("ftyp", Bytes{'M', '4', 'A', ' '}), atom("moov", cat({atom("trak", skip < 0 ? media : cat({atom("edts", atom("elst", elst)), media})), atom("free", text)})), atom("mdat", Bytes(50))}));
+        return m4a_offset_ms(d.p / "b.m4a");
+    };
+    CHECK(offset(-1, 44100, "mp4a") == 48);
+    CHECK(offset(0, 44100, "mp4a") == 48);
+    CHECK(offset(1024, 44100, "mp4a") == 71);
+    CHECK(offset(2112, 44100, "mp4a") == 96);
+    CHECK_THROWS(offset(1600, 44100, "mp4a"));
+    CHECK_THROWS(offset(0, 48000, "mp4a"));
+    CHECK_THROWS(offset(0, 44100, "alac"));
+    CHECK_THROWS(offset(0, 44100, "mp4a", "iTunSMPB"));
 }
 
 // Slow to set up, so it only runs when asked for: djsync-tests -ns -tc="speed*"

@@ -163,7 +163,16 @@ Serato beats are extended from the first anchor in `Serato Tempo Map`; those anc
 
 - **MP3, all header types: no offset.** **Differs** from the published 26 ms rule, which compares Traktor with rekordbox. Serato and rekordbox both leave the encoder delay in, and both count the Info/Xing frame as 26 ms of audio. Type A differs by 6 ms, within the rounding and placement error.
 - **WAV, AIFF, FLAC: no offset.**
-- **M4A: 71 ms, only for the kind that was measured.** Cues written with this offset were checked on the clicks in both programs. It is used for AAC at 44.1 kHz whose container has one edit that skips 1024 samples. Every other M4A is refused until it is measured.
+- **M4A: 48 to 96 ms, for the kinds that were measured.** Cues written with this offset were checked on the clicks in both programs. rekordbox counts every sample. Serato leaves out the samples the edit list skips, and then 2112 more. Beatgrids of four generated AAC files at 44.1 kHz fit that:
+
+  | Edit list skips | Serato `primingoffset` | Serato beat | rekordbox beat | Offset used |
+  | --- | --- | --- | --- | --- |
+  | no edit list | 1088 | 9975.3 | 10022 | 48 ms |
+  | 0 | 1088 | 9975.3 | 10022 | 48 ms |
+  | 1024 | 2112 | 9952.1 | 10022 | 71 ms (also checked by eye) |
+  | 2112 | 2112 | 9932.1 | 10022 | 96 ms |
+
+  Serato rounds the beat to 10 ms before it subtracts `primingoffset`, so each row is good to 5 ms. Not measured, and refused: ALAC, other sample rates, other edit lists, and files with an `iTunSMPB` tag. 16 of the 21 M4A files in the surveyed library are ALAC.
 - **How that was found.** Serato's beat is exactly 2112 samples before the true position; rekordbox is late by the container's own priming (1024 samples here). Serato is therefore 71 ms earlier on this file. The one real M4A has different priming (1600), and its result is unclear because its cues were not on a known point.
 
 MP3 header types in the real library:
@@ -189,7 +198,7 @@ Serato updates a file's modified time when it saves tags, so size and time are e
 
 ## Still to measure
 
-1. M4A offset for files with no edit list, or one that skips another number of samples.
+1. M4A offset for ALAC, for edit lists that skip 1600 or 2048 samples, and for files with `iTunSMPB`.
 2. The RGB value of each `ColorTableIndex`, on this machine.
 3. rekordbox pads E to G.
 4. Whether Serato overwrites tags that changed while it was open.

@@ -660,32 +660,42 @@ int m4a_offset_ms(const fs::path& p) {
     WinFile f(p, WinFile::Mode::read);
     Shape s = shape_of(f, p);
     int tracks = 0;
-    bool known = false;
+    std::optional<int> ms;
     auto find = [](const std::vector<Atom>& v, const char* id) -> const Atom* { for (auto& a : v) if (a.id == id) return &a; return nullptr; };
     for (auto& c : s.chunks) {
         if (c.id != "moov") continue;
         Bytes m = f.read(c.at, c.size);
+        // iTunes can also name the delay in a tag. Whether Serato uses it has not been measured.
+        const char gapless[] = "iTunSMPB";
+        const bool tagged = std::search(m.begin(), m.end(), gapless, gapless + 8) != m.end();
         for (auto& trak : atoms(m)) {
             if (trak.id != "trak") continue;
             tracks++;
             auto t = atoms(trak.data);
-            const Atom *edts = find(t, "edts"), *mdia = find(t, "mdia");
-            if (!edts || !mdia) continue;
-            auto e = atoms(edts->data), md = atoms(mdia->data);
-            const Atom *elst = find(e, "elst"), *mdhd = find(md, "mdhd"), *minf = find(md, "minf");
-            if (!elst || !mdhd || !minf || elst->data.size() != 20 || elst->data[0] != 0 || mdhd->data.size() < 16 || mdhd->data[0] != 0) continue;
+            uint32_t skip = 0; // samples the container says to leave out
+            if (const Atom* edts = find(t, "edts")) {
+                auto e = atoms(edts->data);
+                const Atom* elst = find(e, "elst");
+                if (!elst || elst->data.size() != 20 || elst->data[0] != 0 || be32(View(elst->data).subspan(4)) != 1) continue;
+                skip = be32(View(elst->data).subspan(12));
+            }
+            const Atom* mdia = find(t, "mdia");
+            if (!mdia) continue;
+            auto md = atoms(mdia->data);
+            const Atom *mdhd = find(md, "mdhd"), *minf = find(md, "minf");
+            if (!mdhd || !minf || mdhd->data.size() < 16 || mdhd->data[0] != 0) continue;
             auto mi = atoms(minf->data);
             const Atom* stbl = find(mi, "stbl");
             if (!stbl) continue;
             auto st = atoms(stbl->data);
             const Atom* stsd = find(st, "stsd");
-            // One edit that skips 1024 samples, 44.1 kHz, AAC.
-            known = be32(View(elst->data).subspan(4)) == 1 && be32(View(elst->data).subspan(12)) == 1024 && be32(View(mdhd->data).subspan(12)) == 44100 &&
-                    stsd && stsd->data.size() >= 16 && str(View(stsd->data).subspan(12, 4)) == "mp4a";
+            if (tagged || be32(View(mdhd->data).subspan(12)) != 44100 || !stsd || stsd->data.size() < 16 || str(View(stsd->data).subspan(12, 4)) != "mp4a") continue;
+            // rekordbox counts every sample. Serato leaves out `skip` and 2112 more. Measured for these values only.
+            if (skip == 0 || skip == 1024 || skip == 2112) ms = int((skip + 2112) * 1000.0 / 44100 + 0.5);
         }
     }
-    if (tracks != 1 || !known) throw FormatError("Serato and rekordbox time this kind of M4A differently, and DJSync does not know by how much yet");
-    return 71; // 1024 + 2112 samples
+    if (tracks != 1 || !ms) throw FormatError("Serato and rekordbox time this kind of M4A differently, and DJSync does not know by how much yet");
+    return *ms;
 }
 
 FileChange undo_change(const FileChange& was, const BeforeWrite& before) {
