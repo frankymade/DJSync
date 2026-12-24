@@ -1,0 +1,67 @@
+#pragma once
+#include "core/bytes.hpp"
+#include <array>
+#include <filesystem>
+#include <memory>
+
+namespace djsync {
+
+using Sha = std::array<uint8_t, 32>;
+std::string hex(const Sha& s);
+
+class Sha256 {
+public:
+    Sha256();
+    ~Sha256();
+    Sha256(const Sha256&) = delete;
+    Sha256& operator=(const Sha256&) = delete;
+    void add(View v);
+    void add(std::string_view s) { add(View(reinterpret_cast<const uint8_t*>(s.data()), s.size())); }
+    Sha done();
+
+private:
+    void* h_ = nullptr;
+};
+
+// A Win32 file. `hold` opens for reading while refusing other writers.
+class WinFile {
+public:
+    enum class Mode { read, hold, create };
+    WinFile(const std::filesystem::path& p, Mode m);
+    ~WinFile();
+    WinFile(const WinFile&) = delete;
+    WinFile& operator=(const WinFile&) = delete;
+    uint64_t size() const;
+    uint64_t modified() const;
+    Bytes read(uint64_t at, uint64_t n);
+    void write(View v);
+    void flush();
+    void close();
+
+private:
+    void* h_;
+    std::filesystem::path p_;
+};
+
+// Errors carry text a user can act on.
+struct FileError : std::runtime_error {
+    FileError(const std::string& what, unsigned long code) : std::runtime_error(what), code(code) {}
+    unsigned long code;
+};
+[[noreturn]] void throw_file_error(const std::string& doing, const std::filesystem::path& p, unsigned long code);
+
+std::filesystem::path long_path(const std::filesystem::path& p); // adds \\?\ so long paths work
+std::string utf8(const std::filesystem::path& p);
+Sha hash_file(const std::filesystem::path& p);
+// Atomic on NTFS. The old file is kept as `old` until the caller has checked the new one.
+void replace_file(const std::filesystem::path& target, const std::filesystem::path& with, const std::filesystem::path& old);
+void put_back(const std::filesystem::path& target, const std::filesystem::path& old);
+void remove_quietly(const std::filesystem::path& p);
+constexpr wchar_t kTempSuffix[] = L".djsync-tmp", kOldSuffix[] = L".djsync-old";
+void copy_file_flushed(const std::filesystem::path& from, const std::filesystem::path& to);
+bool process_running(const wchar_t* exe);
+std::string new_uuid();
+uint32_t random_u32();
+std::string utc_now(bool iso);                    // "2026-12-24 04:03:07.545 +00:00", or with a T
+
+} // namespace djsync

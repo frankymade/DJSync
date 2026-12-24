@@ -20,7 +20,8 @@ src/core/       no UI, no Win32 windows; everything here is testable from the co
   tagfile       finds the Serato tags in MP3, AIFF, WAV, FLAC, M4A; later, replaces them in place
   mpeg          first MPEG frame, Xing/Info, LAME tag and its CRC
   rekordbox     opens master.db, reads cues; later, writes them
-  provider      LibraryProvider interface: SeratoProvider, RekordboxProvider
+  tagwrite      byte-exact tag changes, verified before and after the swap
+  library       LibraryProvider interface: SeratoProvider, RekordboxProvider
   sync          three-way comparison; pure function from three states to a list of changes
   store         DJSync's own database: agreed cues, history, queue, settings
   journal       snapshots, restore, crash recovery
@@ -97,5 +98,5 @@ Loops, final visual pass, clean Windows 10 and 11 runs, README, Actions workflow
 | The published 26 ms rule is documented for Traktor and rekordbox, not Serato, and gives no direction | Measure on real tracks before applying any correction |
 | rekordbox may store in-file offsets for all MP3s and for FLAC, not only VBR MP3s | Check real rows; writing to a type stays off until its offsets are proven |
 | rekordbox 6 collections may have no `contentCue` table | Detect by schema and handle each layout separately |
-| Cloud Library Sync could conflict with a swapped database | Investigate in Phase 1; refuse to write if it is on |
+| Cloud Library Sync could conflict with a swapped database | Refuse to write if `cloudAgentRegistry` has rows. It is empty with cloud sync off; not tested with it on |
 | Serato may save its own tags over ours when a track is loaded | Test in Phase 1; check after each sync that our write survived |

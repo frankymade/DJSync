@@ -68,6 +68,14 @@ The newer form appears almost only in files that also hold a `Serato Tempo Map` 
   | 17 | 1 | type: 0 empty, 1 cue, 3 loop |
   | 18 | 1 | locked |
 
+### Files without Serato tags
+
+Serato 5 adds both tags (FLAC: only `Markers2`). An empty `Markers_` has 14 entries, the first five of type 0 and nine of type 3, all positions unset, and a white track color. `Markers2` holds `COLOR` and `BPMLOCK`, `=` padding, and is filled to 470 bytes. MP3 and WAV get ID3v2.3, AIFF keeps ID3v2.4. DJSync writes the same bytes.
+
+### Wrong extensions
+
+128 files in the surveyed library are named `.wav` but contain AIFF. None has Serato tags, so whether Serato reads cues from them is **open** and DJSync refuses to write to them.
+
 ### M4A priming
 
 Some M4A files also carry `primingoffset`, a base64 big-endian integer. Values seen: 2112 and 1088 samples. 2112 is the usual AAC encoder delay. Serato 5 wrote 2112 to both M4A test files although their containers declare 1024 and 1600 samples, so the value does not come from the container. See Timing for its effect.
@@ -102,7 +110,7 @@ What each edit changes (track 08, one edit at a time):
 
 Every edit also rewrites the track's `contentCue.Cues`, and updates `rb_local_usn` and `updated_at` on both `contentCue` and `djmdContent`. `djmdContent.CueUpdated` goes from NULL to 1 on the first edit, then up by at least 1 per edit.
 
-- **Open.** Which RGB value each `ColorTableIndex` stands for. Only index 62 has been seen.
+- **Published, not confirmed here.** The 16 colors rekordbox offers, by `ColorTableIndex`, from [fantuz/rekordbox-migration-helper issue 231](https://github.com/fantuz/rekordbox-migration-helper/issues/231): 1 `305aff`, 5 `50b4ff`, 9 `00e0ff`, 14 `1fa392`, 18 `10b176`, 22 `28e214`, 26 `a5e116`, 30 `b4be04`, 32 `c3af04`, 38 `e0641b`, 42 `e62828`, 45 `ff127b`, 49 `de44cf`, 56 `b432ff`, 60 `aa72ff`, 62 `6473ff`. NULL or 0 is the default, drawn green.
 
 ### FLAC cues need a file offset
 
@@ -122,6 +130,14 @@ Every edit also rewrites the track's `contentCue.Cues`, and updates `rb_local_us
 - **Differs.** When a track's last cue is removed, the row stays with `[]`. The published notes says to remove the row.
 - `ID` equals the track's UUID (`ContentUUID`). `rb_cue_count` is NULL.
 - The JSON leaves out fields that are NULL. Its timestamps look like `2026-12-16T07:05:54.428+00:00`; table columns use `2026-12-16 07:05:54.428 +00:00`.
+
+### Proof by replay
+
+DJSync's writer repeated each of the 22 recorded cue edits on a copy of the database taken just before it. Every `djmdCue` row and every `contentCue` JSON matched what rekordbox wrote, apart from random IDs and times. Differences: `localUpdateCount` was 1 to 3 lower after six edits because rekordbox skips numbers, and `CueUpdated` was 1 lower after two edits that rekordbox saved in two steps.
+
+The JSON can be rebuilt byte for byte from the `djmdCue` rows in `rowid` order (226 of 226 stored lists). DJSync checks this before touching a track and skips the track if it does not hold.
+
+FLAC positions were computed for 45 real files and checked against the frame headers.
 
 ### Counters
 
@@ -167,7 +183,7 @@ Case C does not occur in this library, so it can be tested only with a synthetic
 ## Still to measure
 
 1. M4A offset on files with other priming values.
-2. The RGB value of each `ColorTableIndex`.
+2. The RGB value of each `ColorTableIndex`, on this machine.
 3. rekordbox pads E to H.
 4. Whether Serato overwrites tags that changed while it was open.
 

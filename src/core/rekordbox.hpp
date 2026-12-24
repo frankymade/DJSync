@@ -8,18 +8,24 @@
 #include <vector>
 
 struct sqlite3;
+struct sqlite3_stmt;
 
 namespace djsync {
 
-// A read-only connection. Works on encrypted rekordbox databases and on plain SQLite files.
+// One SQLite connection, to a rekordbox database (encrypted) or to one of DJSync's own files (plain).
 class Db {
 public:
     using Row = std::vector<std::optional<std::string>>;
-    static Db open_rekordbox(const std::filesystem::path& copy);
-    std::vector<Row> query(const std::string& sql, const std::vector<std::string>& args = {}) const;
+    using Args = std::vector<std::optional<std::string>>;
+    static Db open_rekordbox(const std::filesystem::path& copy, bool writable = false);
+    static Db open_own(const std::filesystem::path& file);
+    void exec(const std::string& sql, const Args& args = {}, const std::vector<std::vector<uint8_t>>& blobs = {}) const; // blobs bind after args
+    int64_t changes() const;
+    std::vector<Row> query(const std::string& sql, const Args& args = {}) const;
     std::vector<std::string> columns(const std::string& table) const;
 
 private:
+    std::unique_ptr<sqlite3_stmt, int (*)(sqlite3_stmt*)> prepare(const std::string& sql, const Args& args, const std::vector<std::vector<uint8_t>>& blobs) const;
     struct Close { void operator()(sqlite3* d) const; };
     std::unique_ptr<sqlite3, Close> db_;
 };
@@ -45,5 +51,42 @@ struct RbTrack {
 };
 
 std::vector<RbTrack> read_tracks(const Db& db);
+
+// Empty if DJSync knows this layout, otherwise the reason it will not write to it.
+std::string why_read_only(const Db& db);
+
+int kind_of_slot(int slot);
+
+struct RbValue {
+    int64_t ms = 0;
+    std::optional<int> color_table;   // empty: rekordbox's default color
+    std::string name;
+    bool operator==(const RbValue&) const = default;
+};
+struct RbEdit {
+    int slot = 0;
+    std::optional<RbValue> to;        // empty means delete
+};
+struct RbTrackEdit {
+    std::string content_id;
+    std::vector<RbEdit> edits;
+};
+struct RbResult {
+    std::string content_id;
+    int changed = 0;
+    std::string error;                // set when this track was skipped; the others still go through
+};
+
+// Works on a private copy. One transaction, then an integrity check. Throws if the whole write must be abandoned.
+std::vector<RbResult> apply_to_copy(const std::filesystem::path& copy, const std::vector<RbTrackEdit>& tracks);
+
+// Copies master.db with its -wal and -shm files.
+void copy_database(const std::filesystem::path& db, const std::filesystem::path& folder);
+std::string database_state(const std::filesystem::path& db);  // hash of master.db and its -wal
+// Swaps the finished copy in. Refuses if rekordbox is running, the file is in use, or it changed since `expected`.
+void swap_database(const std::filesystem::path& db, const std::filesystem::path& copy, const std::string& expected);
+
+// rekordbox stores where in a FLAC file a cue's block starts: "sample,byte,block size".
+std::string flac_seek_info(const std::filesystem::path& file, int64_t ms);
 
 } // namespace djsync

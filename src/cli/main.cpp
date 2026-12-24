@@ -1,3 +1,4 @@
+#include "core/journal.hpp"
 #include "core/mpeg.hpp"
 #include "core/rekordbox.hpp"
 #include "core/serato.hpp"
@@ -5,6 +6,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <map>
 #include <set>
 
@@ -177,21 +179,143 @@ static int rb_query(const fs::path& p, const std::string& sql) {
     return 0;
 }
 
+// Plans a cue change for every audio file under a folder without writing, and counts the ones that would be refused.
+static int dry_run(const fs::path& root) {
+    std::map<std::string, int> n;
+    std::map<std::string, std::string> example;
+    for (auto& e : fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied)) {
+        std::wstring x = e.path().extension().wstring();
+        std::transform(x.begin(), x.end(), x.begin(), ::towlower);
+        if (!e.is_regular_file() || (x != L".mp3" && x != L".wav" && x != L".aif" && x != L".aiff" && x != L".flac" && x != L".m4a")) continue;
+        std::string k, c = u8(x);
+        try {
+            SeratoTags t = read_serato_tags(e.path());
+            c = t.container;
+            auto old = marker_tags(t);
+            auto cues = serato::hot_cues(old, c == "m4a");
+            bool had = old.markers1 || old.markers2;
+            if (!(serato::apply_edits(old, c, {}) == old)) throw std::logic_error("no edits, but the tags changed");
+            std::vector<serato::CueEdit> edits;
+            for (int i = 0; i < serato::kSlots; i++) {
+                auto it = std::find_if(cues.begin(), cues.end(), [&](auto& q) { return q.slot == i; });
+                if (it != cues.end() && it->has_loop) continue;
+                edits.push_back({i, serato::HotCue{i, 1000 * (i + 1), 0xCC0000, "test", false}});
+            }
+            auto plan = plan_tags(e.path(), serato::apply_edits(old, c, edits));
+            k = c + (had ? " with Serato tags: ok" : " without Serato tags: ok") + (plan.empty() ? ", NO CHANGE" : "");
+        } catch (const std::exception& q) { k = c + " refused: " + q.what(); }
+        if (!n[k]++) example[k] = u8(e.path().wstring());
+    }
+    for (auto& [k, v] : n) printf("%6d  %s\n", v, k.c_str());
+    for (auto& [k, v] : example) if (k.find("ok") == k.npos) fprintf(stderr, "example of '%s': %s\n", k.c_str(), v.c_str());
+    return 0;
+}
+
+// For now the command line tool only writes below a folder that holds this marker file.
+static void require_copy(const fs::path& p) {
+    for (fs::path d = fs::absolute(p).parent_path(); d.has_relative_path(); d = d.parent_path())
+        if (fs::exists(d / ".djsync-copies")) return;
+    throw std::runtime_error("refused: " + u8(p.filename().wstring()) + " is not inside a folder marked as copies");
+}
+
+static fs::path wide(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+static std::string same_path(const fs::path& p) {
+    std::wstring s = fs::absolute(p).lexically_normal().make_preferred().wstring();
+    CharLowerBuffW(s.data(), DWORD(s.size()));
+    return u8(s);
+}
+
+// Each line: serato|rb <tab> file <tab> pad 1-8 <tab> set|delete <tab> ms <tab> color <tab> name
+// Color is RRGGBB for serato, and a rekordbox color number or - for rb.
+static int apply(const fs::path& snapshots, const fs::path& db, const fs::path& script) {
+    require_copy(snapshots / "x");
+    std::map<std::string, std::vector<serato::CueEdit>> files;
+    std::map<std::string, std::vector<RbEdit>> tracks;
+    std::ifstream in(script, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::vector<std::string> f(1);
+        for (char c : line) { if (c == '\t') f.emplace_back(); else f.back().push_back(c); }
+        if (f.size() < 4) continue;
+        f.resize(7);
+        int slot = std::stoi(f[2]) - 1;
+        bool set = f[3] == "set";
+        if (f[0] == "serato") {
+            serato::CueEdit e{slot, {}};
+            if (set) e.to = serato::HotCue{slot, std::stoi(f[4]), uint32_t(std::stoul(f[5], nullptr, 16)), f[6], false};
+            files[f[1]].push_back(e);
+        } else if (f[0] == "rb") {
+            RbEdit e{slot, {}};
+            if (set) e.to = RbValue{std::stoll(f[4]), f[5] == "-" ? std::nullopt : std::optional<int>(std::stoi(f[5])), f[6]};
+            tracks[same_path(wide(f[1]))].push_back(e);
+        }
+    }
+    for (auto& [p, e] : files) require_copy(wide(p));
+    if (!tracks.empty()) require_copy(db);
+    Snapshot snap = Snapshot::create(snapshots);
+    printf("snapshot %s\n", u8(snap.folder().filename().wstring()).c_str());
+    int failed = 0;
+    for (auto& [p, e] : files) {
+        try {
+            SeratoTags t = read_serato_tags(wide(p));
+            bool wrote = snap.write_tags(wide(p), serato::apply_edits(marker_tags(t), t.container, e)).has_value();
+            printf("serato  %-9s %s\n", wrote ? "written" : "no change", u8(wide(p).filename().wstring()).c_str());
+        } catch (const std::exception& x) { failed++; printf("serato  FAILED    %s\n", x.what()); }
+    }
+    if (!tracks.empty()) {
+        // Reading needs its own copy: opening the real file could create side files next to it.
+        fs::path tmp = snap.folder() / "read";
+        fs::create_directory(tmp);
+        copy_database(db, tmp);
+        std::vector<RbTrackEdit> edits;
+        std::map<std::string, std::string> names;
+        for (auto& t : read_tracks(Db::open_rekordbox(tmp / db.filename()))) {
+            auto it = t.path.empty() ? tracks.end() : tracks.find(same_path(wide(t.path)));
+            if (it == tracks.end()) continue;
+            edits.push_back({t.id, it->second});
+            names[t.id] = u8(wide(t.path).filename().wstring());
+            tracks.erase(it);
+        }
+        fs::remove_all(tmp);
+        for (auto& [p, e] : tracks) { failed++; printf("rekordbox FAILED  not in the collection: %s\n", p.c_str()); }
+        for (auto& r : snap.write_rekordbox(db, edits)) {
+            if (!r.error.empty()) failed++;
+            printf("rekordbox %d changed  %s  %s\n", r.changed, names[r.content_id].c_str(), r.error.c_str());
+        }
+    }
+    return failed ? 1 : 0;
+}
+
+static int restore(const fs::path& snapshot, const fs::path& db) {
+    require_copy(snapshot);
+    if (fs::exists(db)) require_copy(db);
+    Snapshot undo = Snapshot::create(snapshot.parent_path());
+    auto r = Snapshot::open(snapshot).restore(undo);
+    printf("files restored exactly %d, cue tags only %d, already as before %d, rekordbox %s\n", r.files, r.cues_only, r.unchanged, r.database ? "restored" : "unchanged");
+    for (auto& p : r.problems) printf("problem: %s\n", p.c_str());
+    return r.problems.empty() ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::wstring cmd = argc > 1 ? argv[1] : L"";
     try {
         if (cmd == L"tags" && argc > 2) { for (int i = 2; i < argc; i++) dump_file(argv[i]); return 0; }
         if (cmd == L"survey" && argc == 3) return survey(argv[2]);
+        if (cmd == L"dry-run" && argc == 3) return dry_run(argv[2]);
+        if (cmd == L"apply" && argc == 5) return apply(argv[2], argv[3], argv[4]);
+        if (cmd == L"restore" && argc == 4) return restore(argv[2], argv[3]);
         if (cmd == L"rb-schema" && argc == 3) return rb_schema(argv[2]);
         if (cmd == L"rb-cues" && argc == 3) return rb_cues(argv[2]);
         if (cmd == L"rb-query" && argc == 4) return rb_query(argv[2], u8(argv[3]));
+        if (cmd == L"rb-checkpoint" && argc == 3) { require_copy(argv[2]); Db::open_rekordbox(argv[2], true).query("PRAGMA wal_checkpoint(TRUNCATE)"); return 0; }
         if (cmd == L"rb-diff" && argc == 4) return rb_diff(argv[2], argv[3]);
     } catch (const std::exception& e) {
         fprintf(stderr, "error: %s\n", e.what());
         return 1;
     }
-    fprintf(stderr, "usage:\n  djsync-cli tags <file>...\n  djsync-cli survey <folder>\n  djsync-cli rb-schema <db copy>\n"
-                    "  djsync-cli rb-cues <db copy>\n  djsync-cli rb-query <db copy> <sql>\n  djsync-cli rb-diff <before> <after>\n");
+    fprintf(stderr, "usage:\n  djsync-cli tags <file>...\n  djsync-cli survey <folder>\n  djsync-cli dry-run <folder>\n  djsync-cli rb-schema <db copy>\n"
+                    "  djsync-cli rb-cues <db copy>\n  djsync-cli rb-query <db copy> <sql>\n  djsync-cli rb-diff <before> <after>\n"
+                    "  djsync-cli apply <snapshots> <db copy or -> <edits.tsv>\n  djsync-cli restore <snapshot> <db copy or ->\n");
     return 2;
 }

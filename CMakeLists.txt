@@ -19,17 +19,17 @@ target_compile_definitions(sqlite3mc PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOA
 target_compile_options(sqlite3mc PRIVATE /W0)
 
 add_library(djsync_core STATIC
-  src/core/serato.cpp src/core/tagfile.cpp src/core/mpeg.cpp src/core/rekordbox.cpp)
+  src/core/win.cpp src/core/serato.cpp src/core/tagfile.cpp src/core/tagwrite.cpp src/core/mpeg.cpp src/core/rekordbox.cpp src/core/rbwrite.cpp src/core/journal.cpp src/core/library.cpp)
 target_include_directories(djsync_core PUBLIC src)
 target_compile_definitions(djsync_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(djsync_core PUBLIC /utf-8 /W4 /permissive-)
-target_link_libraries(djsync_core PUBLIC sqlite3mc)
+target_link_libraries(djsync_core PUBLIC sqlite3mc bcrypt)
 
 add_executable(djsync-cli src/cli/main.cpp)
 target_link_libraries(djsync-cli PRIVATE djsync_core)
 
 enable_testing()
-add_executable(djsync-tests tests/test_formats.cpp)
+add_executable(djsync-tests tests/test_formats.cpp tests/test_write.cpp)
 target_include_directories(djsync-tests SYSTEM PRIVATE third_party/doctest)
 target_link_libraries(djsync-tests PRIVATE djsync_core)
 add_test(NAME formats COMMAND djsync-tests)

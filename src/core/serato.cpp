@@ -1,4 +1,5 @@
 #include "core/serato.hpp"
+#include <algorithm>
 
 namespace djsync::serato {
 
@@ -17,6 +18,16 @@ std::string base64_encode(View d) {
         out.push_back(kAlphabet[v >> 18 & 63]);
         out.push_back(kAlphabet[v >> 12 & 63]);
         if (rest == 2) out.push_back(kAlphabet[v >> 6 & 63]);
+    }
+    return out;
+}
+
+std::string base64_wrapped(View d, bool pad) {
+    std::string b = base64_encode(d), out;
+    while (pad && b.size() % 4) b.push_back('=');
+    for (size_t i = 0; i < b.size(); i += 72) {
+        if (i) out.push_back('\n');
+        out.append(b, i, 72);
     }
     return out;
 }
@@ -85,14 +96,14 @@ Bytes encode_markers2(const Markers2& m) {
         put(in, View(e.data));
     }
     put(in, View(m.tail));
-    std::string b = base64_encode(in);
+    // Older tags have no '=' and sometimes an impossible length; do not add padding to those.
+    size_t chars = 0;
+    for (char c : m.text) chars += c != '\n';
+    bool pad = m.text.empty() || m.text.back() == '=' || chars % 4 == 0;
     Bytes out{1, 1};
-    for (size_t i = 0; i < b.size(); i += 72) {
-        if (i) out.push_back('\n');
-        put(out, std::string_view(b).substr(i, 72));
-    }
-    if (out.size() < 470) out.resize(470, 0);
-    else out.push_back(0);
+    put(out, base64_wrapped(in, pad));
+    out.push_back(0);
+    out.resize(std::max({out.size(), m.tag_size, size_t(470)}), 0);
     return out;
 }
 
@@ -188,6 +199,143 @@ Markers1 parse_markers1_mp4(View tag) {
     View f = r.take(r.left());
     m.footer.assign(f.begin(), f.end());
     return m;
+}
+
+Bytes encode_markers1(const Markers1& m) {
+    Bytes b{m.v0, m.v1};
+    put_be32(b, uint32_t(m.markers.size()));
+    for (auto& k : m.markers) put(b, View(k.raw));
+    put(b, View(m.footer));
+    return b;
+}
+
+static Markers1 parse_old(const Bytes& b, bool mp4) { return mp4 ? parse_markers1_mp4(b) : parse_markers1(b); }
+
+static std::vector<HotCue> merged(const std::optional<Markers1>& one, const std::optional<Markers2>& two) {
+    std::vector<HotCue> out;
+    if (two)
+        for (auto& c : two->cues()) {
+            for (auto& o : out)
+                if (o.slot == c.index) throw FormatError("two cues share one slot");
+            out.push_back({c.index, c.ms, c.rgb, c.name, c.loop_end.has_value()});
+        }
+    if (one)
+        for (int i = 0; i < 5 && i < int(one->markers.size()); i++) {
+            auto& k = one->markers[i];
+            auto it = std::find_if(out.begin(), out.end(), [&](auto& c) { return c.slot == i; });
+            if (k.start.has_value() != (it != out.end())) throw FormatError("the two Serato cue tags disagree");
+            if (it != out.end()) { it->ms = *k.start; it->rgb = k.rgb; }
+        }
+    std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.slot < b.slot; });
+    return out;
+}
+
+std::vector<HotCue> hot_cues(const MarkerTags& t, bool mp4) {
+    std::optional<Markers1> one;
+    std::optional<Markers2> two;
+    if (t.markers1) one = parse_old(*t.markers1, mp4);
+    if (t.markers2) two = parse_markers2(*t.markers2);
+    return merged(one, two);
+}
+
+// The empty forms below are what Serato DJ Pro 5 writes to a file that had no tags.
+static Bytes empty_old(bool mp4, bool loop) {
+    uint8_t type = loop ? 3 : 0;
+    if (mp4) return {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, type, 0};
+    return {0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0, 0, 0, 0, type, 0};
+}
+
+MarkerTags apply_edits(const MarkerTags& t, const std::string& container, const std::vector<CueEdit>& edits) {
+    const bool mp4 = container == "m4a";
+    std::optional<Markers1> one;
+    Markers2 two;
+    if (!t.markers1 && !t.markers2) {
+        two.entries = {{"COLOR", {0, 0xFF, 0xFF, 0xFF}}, {"BPMLOCK", {0}}};
+        if (container != "flac") {
+            one.emplace();
+            one->v0 = 2;
+            one->v1 = 5;
+            for (int i = 0; i < 14; i++) { one->markers.emplace_back(); one->markers.back().raw = empty_old(mp4, i >= 5); }
+            one->footer = mp4 ? Bytes{0, 0xFF, 0xFF, 0xFF} : Bytes{7, 0x7F, 0x7F, 0x7F};
+        }
+    } else {
+        if (!t.markers2) throw FormatError("only the older Serato cue tag is present");
+        two = parse_markers2(*t.markers2);
+        if (t.markers1) one = parse_old(*t.markers1, mp4);
+    }
+    if (one && one->markers.size() < 5) throw FormatError("Markers_: too few entries");
+
+    auto now = merged(one, two);
+    bool changed = false;
+    for (auto& e : edits) {
+        if (e.slot < 0 || e.slot >= kSlots) throw FormatError("Serato has 8 hot cue slots");
+        auto old = std::find_if(now.begin(), now.end(), [&](auto& c) { return c.slot == e.slot; });
+        bool had = old != now.end();
+        if (had && old->has_loop) throw FormatError("cue " + std::to_string(e.slot + 1) + " holds a loop, which DJSync cannot change yet");
+        if (!e.to && !had) continue;
+        HotCue want = e.to ? *e.to : HotCue{};
+        want.slot = e.slot;
+        if (e.to && had && want == *old) continue;
+        if (want.name.find('\0') != std::string::npos) throw FormatError("a cue name contains an invalid character");
+        if (want.ms < 0 && !mp4) throw FormatError("a cue cannot start before the track");
+        changed = true;
+
+        auto is_cue = [](const Entry& x) { return (x.type == "CUE" || x.type == "CUELOOP") && x.data.size() > 1; };
+        auto at = std::find_if(two.entries.begin(), two.entries.end(), [&](auto& x) { return is_cue(x) && x.data[1] == e.slot; });
+        if (!e.to) two.entries.erase(at);
+        else {
+            Bytes d{0, uint8_t(e.slot)};
+            put_be32(d, uint32_t(want.ms));
+            // Keep the two spots whose meaning is unknown when the cue already exists.
+            d.push_back(had ? at->data[6] : 0);
+            d.push_back(uint8_t(want.rgb >> 16));
+            d.push_back(uint8_t(want.rgb >> 8));
+            d.push_back(uint8_t(want.rgb));
+            d.push_back(had ? at->data[10] : 0);
+            d.push_back(had ? at->data[11] : 0);
+            put(d, want.name);
+            d.push_back(0);
+            if (had) at->data = d;
+            else {
+                auto pos = two.entries.begin();
+                if (pos != two.entries.end() && pos->type == "COLOR") ++pos;
+                for (auto i = two.entries.begin(); i != two.entries.end(); ++i)
+                    if (is_cue(*i) && i->data[1] < e.slot) pos = i + 1;
+                two.entries.insert(pos, Entry{"CUE", d});
+            }
+        }
+        if (one && e.slot < 5) {
+            Bytes& r = one->markers[e.slot].raw;
+            uint8_t locked = r.back();
+            if (!e.to) r = empty_old(mp4, false);
+            else {
+                if (!had) r = empty_old(mp4, false);
+                uint32_t ms = uint32_t(want.ms);
+                if (mp4) {
+                    for (int i = 0; i < 4; i++) r[i] = uint8_t(ms >> (24 - 8 * i));
+                    for (int i = 0; i < 3; i++) r[14 + i] = uint8_t(want.rgb >> (16 - 8 * i));
+                    r[17] = 1;
+                } else {
+                    if (ms > 0xFFFFFF) throw FormatError("the cue is too far into the track for this tag");
+                    auto p = serato32_encode(ms), c = serato32_encode(want.rgb);
+                    r[0] = 0;
+                    std::copy(p.begin(), p.end(), r.begin() + 1);
+                    std::copy(c.begin(), c.end(), r.begin() + 16);
+                    r[20] = 1;
+                }
+                if (had) r.back() = locked;
+            }
+        }
+        if (had) now.erase(old);
+        if (e.to) { want.has_loop = false; now.push_back(want); }
+    }
+    if (!changed) return t;
+    MarkerTags out;
+    out.markers2 = encode_markers2(two);
+    if (one) out.markers1 = encode_markers1(*one);
+    std::sort(now.begin(), now.end(), [](auto& a, auto& b) { return a.slot < b.slot; });
+    if (hot_cues(out, mp4) != now) throw FormatError("the new Serato tag did not read back correctly");
+    return out;
 }
 
 } // namespace djsync::serato

@@ -1,0 +1,157 @@
+#include "core/library.hpp"
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace djsync {
+namespace fs = std::filesystem;
+
+// The 16 colors rekordbox offers, by ColorTableIndex. Source: see docs/FORMATS.md.
+static constexpr struct { int index; uint32_t rgb; } kRekordbox[] = {
+    {1, 0x305AFF}, {5, 0x50B4FF}, {9, 0x00E0FF}, {14, 0x1FA392}, {18, 0x10B176}, {22, 0x28E214}, {26, 0xA5E116}, {30, 0xB4BE04},
+    {32, 0xC3AF04}, {38, 0xE0641B}, {42, 0xE62828}, {45, 0xFF127B}, {49, 0xDE44CF}, {56, 0xB432FF}, {60, 0xAA72FF}, {62, 0x6473FF}};
+// Colors Serato DJ Pro has written to real files.
+static constexpr uint32_t kSerato[] = {0xCC0000, 0xCC8800, 0xCCCC00, 0x00CC00, 0x00CCCC, 0x0088CC, 0x0000CC, 0x8800CC, 0xCC00CC};
+
+// Distance in Oklab, where equal steps look about equally different.
+static double distance(uint32_t a, uint32_t b) {
+    auto lab = [](uint32_t c) {
+        double v[3];
+        for (int i = 0; i < 3; i++) {
+            double x = (c >> (16 - 8 * i) & 255) / 255.0;
+            v[i] = x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4);
+        }
+        double l = std::cbrt(0.4122214708 * v[0] + 0.5363325363 * v[1] + 0.0514459929 * v[2]);
+        double m = std::cbrt(0.2119034982 * v[0] + 0.6806995451 * v[1] + 0.1073969566 * v[2]);
+        double s = std::cbrt(0.0883024619 * v[0] + 0.2817188376 * v[1] + 0.6299787005 * v[2]);
+        return std::array<double, 3>{0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                                     0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s};
+    };
+    auto x = lab(a), y = lab(b);
+    // The palettes differ in brightness across the board, so hue decides.
+    return 0.25 * std::pow(x[0] - y[0], 2) + std::pow(x[1] - y[1], 2) + std::pow(x[2] - y[2], 2);
+}
+
+uint32_t rekordbox_rgb(std::optional<int> i) {
+    for (auto& c : kRekordbox) if (i == c.index) return c.rgb;
+    return 0x28E214;
+}
+int nearest_rekordbox_color(uint32_t rgb) {
+    return std::min_element(std::begin(kRekordbox), std::end(kRekordbox), [&](auto& a, auto& b) { return distance(rgb, a.rgb) < distance(rgb, b.rgb); })->index;
+}
+uint32_t nearest_serato_color(uint32_t rgb) {
+    return *std::min_element(std::begin(kSerato), std::end(kSerato), [&](auto a, auto b) { return distance(rgb, a) < distance(rgb, b); });
+}
+
+std::string path_key(const fs::path& p) {
+    std::wstring s = fs::absolute(p).lexically_normal().make_preferred().wstring();
+    CharLowerBuffW(s.data(), DWORD(s.size()));
+    return utf8(s);
+}
+static fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+std::vector<LibTrack> SeratoProvider::read(const std::vector<fs::path>& files) {
+    std::vector<LibTrack> out;
+    for (auto& f : files) {
+        LibTrack t{f, {}, {}};
+        try {
+            SeratoTags s = read_serato_tags(f);
+            // A file that cannot be read is an error, never "no cues".
+            t.cues = serato::hot_cues(marker_tags(s), s.container == "m4a");
+            plan_tags(f, marker_tags(s)); // only recognised layouts may be written
+        } catch (const std::exception& e) { t.problem = e.what(); }
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+std::vector<LibResult> SeratoProvider::write(Snapshot& snap, const std::vector<LibEdit>& edits) {
+    std::vector<LibResult> out;
+    for (auto& e : edits) {
+        LibResult r{e.file, false, {}};
+        try {
+            SeratoTags s = read_serato_tags(e.file);
+            r.changed = snap.write_tags(e.file, serato::apply_edits(marker_tags(s), s.container, e.edits)).has_value();
+        } catch (const std::exception& x) { r.error = x.what(); }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+std::vector<RbTrack> RekordboxProvider::tracks() const {
+    // Never open the real file: SQLite may create side files next to it.
+    fs::path dir = scratch_ / ("read-" + new_uuid());
+    fs::create_directories(dir);
+    struct Cleanup { const fs::path& d; ~Cleanup() { std::error_code e; fs::remove_all(d, e); } } clean{dir};
+    copy_database(db_, dir);
+    Db d = Db::open_rekordbox(dir / db_.filename());
+    return read_tracks(d);
+}
+
+std::vector<LibTrack> RekordboxProvider::read(const std::vector<fs::path>& files) {
+    std::map<std::string, std::vector<RbTrack>> by;
+    for (auto& t : tracks()) if (!t.path.empty()) by[path_key(from_utf8(t.path))].push_back(std::move(t));
+    std::vector<LibTrack> out;
+    for (auto& f : files) {
+        LibTrack t{f, {}, {}};
+        auto it = by.find(path_key(f));
+        if (it == by.end()) t.problem = "not in the rekordbox collection";
+        else if (it->second.size() > 1) t.problem = "in the rekordbox collection twice";
+        else
+            for (auto& c : it->second[0].cues)
+                if (auto s = c.slot()) t.cues.push_back({*s, int32_t(c.in_ms), rekordbox_rgb(c.color_table), c.comment, c.out_ms != -1});
+        std::sort(t.cues.begin(), t.cues.end(), [](auto& a, auto& b) { return a.slot < b.slot; });
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+std::vector<LibResult> RekordboxProvider::write(Snapshot& snap, const std::vector<LibEdit>& edits) {
+    std::map<std::string, std::vector<std::string>> ids;
+    for (auto& t : tracks()) if (!t.path.empty()) ids[path_key(from_utf8(t.path))].push_back(t.id);
+    std::vector<LibResult> out;
+    std::vector<RbTrackEdit> work;
+    std::vector<size_t> at;
+    for (auto& e : edits) {
+        out.push_back({e.file, false, {}});
+        auto it = ids.find(path_key(e.file));
+        if (it == ids.end() || it->second.size() != 1) { out.back().error = it == ids.end() ? "not in the rekordbox collection" : "in the rekordbox collection twice"; continue; }
+        RbTrackEdit t{it->second[0], {}};
+        for (auto& c : e.edits) {
+            RbEdit r{c.slot, {}};
+            if (c.to) r.to = RbValue{c.to->ms, nearest_rekordbox_color(c.to->rgb), c.to->name};
+            t.edits.push_back(r);
+        }
+        work.push_back(t);
+        at.push_back(out.size() - 1);
+    }
+    if (work.empty()) return out;
+    auto done = snap.write_rekordbox(db_, work);
+    for (size_t i = 0; i < done.size(); i++) { out[at[i]].changed = done[i].changed > 0; out[at[i]].error = done[i].error; }
+    return out;
+}
+
+fs::path RekordboxProvider::find_database() {
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
+    if (!n || n >= MAX_PATH) return {};
+    fs::path base = fs::path(buf) / "Pioneer", normal = base / "rekordbox" / "master.db", options = base / "rekordboxAgent" / "storage" / "options.json";
+    std::error_code e;
+    if (fs::exists(options, e)) {
+        // ["db-path", "C:\\...\\master.db"]
+        WinFile f(options, WinFile::Mode::read);
+        Bytes b = f.read(0, f.size());
+        std::string s(b.begin(), b.end());
+        size_t k = s.find("\"db-path\"");
+        size_t q = k == s.npos ? k : s.find('"', k + 9);
+        if (q != s.npos) {
+            std::string v;
+            for (size_t i = q + 1; i < s.size() && s[i] != '"'; i++) { if (s[i] == '\\' && i + 1 < s.size()) i++; v.push_back(s[i]); }
+            if (fs::path p = from_utf8(v); fs::exists(p, e)) return p;
+        }
+    }
+    return fs::exists(normal, e) ? normal : fs::path{};
+}
+
+} // namespace djsync

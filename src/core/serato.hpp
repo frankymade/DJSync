@@ -6,6 +6,7 @@
 namespace djsync::serato {
 
 std::string base64_encode(View data);              // no padding, no linefeeds
+std::string base64_wrapped(View data, bool pad);   // a linefeed after every 72 characters
 Bytes base64_decode(std::string_view text);        // ignores linefeeds; accepts Serato's invalid lengths
 
 // One Markers2 entry. The payload stays raw so unknown types survive unchanged.
@@ -41,7 +42,7 @@ struct Markers2 {
 };
 
 Markers2 parse_markers2(View tag);
-Bytes encode_markers2(const Markers2& m);          // canonical form, ignores text and tag_size
+Bytes encode_markers2(const Markers2& m);          // keeps the padding style and size the tag had; new tags use Serato 5's
 
 uint32_t serato32_decode(View four);
 std::array<uint8_t, 4> serato32_encode(uint32_t v24);
@@ -62,4 +63,28 @@ struct Markers1 {
 
 Markers1 parse_markers1(View tag);
 Markers1 parse_markers1_mp4(View tag);             // 19-byte entries with plain integers
+Bytes encode_markers1(const Markers1& m);          // raw entries, either size
+
+struct HotCue {
+    int slot = 0;          // pad number from 0
+    int32_t ms = 0;
+    uint32_t rgb = 0;
+    std::string name;
+    bool has_loop = false; // a CUELOOP slot: readable, not writable yet
+    bool operator==(const HotCue&) const = default;
+};
+struct CueEdit {
+    int slot = 0;
+    std::optional<HotCue> to; // empty means delete
+};
+struct MarkerTags {
+    std::optional<Bytes> markers1, markers2;
+    bool operator==(const MarkerTags&) const = default;
+};
+
+constexpr int kSlots = 8;
+// Both tags combined; Markers_ wins for the first five slots. Throws if the tags disagree about which slots are used.
+std::vector<HotCue> hot_cues(const MarkerTags& t, bool mp4);
+// The container decides whether a file without tags gets a Markers_ tag. Returns the input unchanged when nothing differs.
+MarkerTags apply_edits(const MarkerTags& t, const std::string& container, const std::vector<CueEdit>& edits);
 } // namespace djsync::serato

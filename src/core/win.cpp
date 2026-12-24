@@ -1,0 +1,174 @@
+#include "core/win.hpp"
+#include <windows.h>
+#include <bcrypt.h>
+#include <tlhelp32.h>
+#include <algorithm>
+
+namespace djsync {
+namespace fs = std::filesystem;
+
+std::string hex(const Sha& s) {
+    std::string o;
+    for (uint8_t b : s) { o.push_back("0123456789abcdef"[b >> 4]); o.push_back("0123456789abcdef"[b & 15]); }
+    return o;
+}
+
+Sha256::Sha256() {
+    if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &h_, nullptr, 0, nullptr, 0, 0) != 0) throw std::runtime_error("cannot start SHA-256");
+}
+Sha256::~Sha256() { if (h_) BCryptDestroyHash(h_); }
+void Sha256::add(View v) {
+    if (BCryptHashData(h_, const_cast<PUCHAR>(v.data()), ULONG(v.size()), 0) != 0) throw std::runtime_error("SHA-256 failed");
+}
+Sha Sha256::done() {
+    Sha s{};
+    if (BCryptFinishHash(h_, s.data(), ULONG(s.size()), 0) != 0) throw std::runtime_error("SHA-256 failed");
+    return s;
+}
+
+std::string utf8(const fs::path& p) { auto s = p.u8string(); return {s.begin(), s.end()}; }
+
+fs::path long_path(const fs::path& p) {
+    std::wstring s = fs::absolute(p).make_preferred().wstring();
+    if (s.rfind(L"\\\\?\\", 0) == 0) return s;
+    if (s.rfind(L"\\\\", 0) == 0) return L"\\\\?\\UNC\\" + s.substr(2);
+    return L"\\\\?\\" + s;
+}
+
+void throw_file_error(const std::string& doing, const fs::path& p, unsigned long code) {
+    std::string why;
+    switch (code) {
+    case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_NOT_READY: why = "the file or drive is missing"; break;
+    case ERROR_SHARING_VIOLATION: case ERROR_LOCK_VIOLATION: case ERROR_USER_MAPPED_FILE: why = "another program is using the file"; break;
+    case ERROR_ACCESS_DENIED: case ERROR_WRITE_PROTECT: why = "the file or folder is read-only"; break;
+    case ERROR_DISK_FULL: case ERROR_HANDLE_DISK_FULL: why = "the disk is full"; break;
+    default: why = "Windows error " + std::to_string(code);
+    }
+    throw FileError("cannot " + doing + " " + utf8(p.filename()) + ": " + why, code);
+}
+
+WinFile::WinFile(const fs::path& p, Mode m) : p_(p) {
+    DWORD access = m == Mode::create ? GENERIC_WRITE : GENERIC_READ;
+    DWORD share = m == Mode::read ? FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE : m == Mode::hold ? FILE_SHARE_READ | FILE_SHARE_DELETE : 0;
+    h_ = CreateFileW(long_path(p).c_str(), access, share, nullptr, m == Mode::create ? CREATE_NEW : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h_ == INVALID_HANDLE_VALUE) throw_file_error(m == Mode::create ? "create" : "open", p, GetLastError());
+}
+WinFile::~WinFile() { close(); }
+void WinFile::close() { if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_); h_ = INVALID_HANDLE_VALUE; }
+uint64_t WinFile::size() const {
+    LARGE_INTEGER n;
+    if (!GetFileSizeEx(h_, &n)) throw_file_error("read", p_, GetLastError());
+    return uint64_t(n.QuadPart);
+}
+uint64_t WinFile::modified() const {
+    FILETIME t;
+    if (!GetFileTime(h_, nullptr, nullptr, &t)) throw_file_error("read", p_, GetLastError());
+    return uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime;
+}
+Bytes WinFile::read(uint64_t at, uint64_t n) {
+    if (uint64_t s = size(); at > s || n > s - at) throw FormatError("data ends too early");
+    Bytes b(size_t(n), 0);
+    for (size_t got = 0; got < b.size();) {
+        OVERLAPPED o{};
+        o.Offset = DWORD(at + got);
+        o.OffsetHigh = DWORD((at + got) >> 32);
+        DWORD k = 0;
+        if (!ReadFile(h_, b.data() + got, DWORD(std::min<size_t>(b.size() - got, 1 << 24)), &k, &o) || !k) throw_file_error("read", p_, GetLastError());
+        got += k;
+    }
+    return b;
+}
+void WinFile::write(View v) {
+    while (!v.empty()) {
+        DWORD k = 0;
+        if (!WriteFile(h_, v.data(), DWORD(std::min<size_t>(v.size(), 1 << 24)), &k, nullptr)) throw_file_error("write", p_, GetLastError());
+        v = v.subspan(k);
+    }
+}
+void WinFile::flush() { if (!FlushFileBuffers(h_)) throw_file_error("write", p_, GetLastError()); }
+
+Sha hash_file(const fs::path& p) {
+    WinFile f(p, WinFile::Mode::read);
+    Sha256 h;
+    for (uint64_t at = 0, n = f.size(); at < n;) {
+        Bytes b = f.read(at, std::min<uint64_t>(n - at, 1 << 20));
+        h.add(b);
+        at += b.size();
+    }
+    return h.done();
+}
+
+void remove_quietly(const fs::path& p) { DeleteFileW(long_path(p).c_str()); }
+
+void put_back(const fs::path& target, const fs::path& old) {
+    if (!MoveFileExW(long_path(old).c_str(), long_path(target).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) throw_file_error("put back", target, GetLastError());
+}
+
+void replace_file(const fs::path& target, const fs::path& with, const fs::path& old) {
+    fs::path t = long_path(target), w = long_path(with), o = long_path(old);
+    auto exists = [](const fs::path& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    DWORD a = GetFileAttributesW(t.c_str());
+    if (a == INVALID_FILE_ATTRIBUTES) throw_file_error("replace", target, GetLastError());
+    if (a & FILE_ATTRIBUTE_READONLY) throw_file_error("replace", target, ERROR_ACCESS_DENIED);
+    // An old copy beside an existing file is from an interrupted run that needs looking at, not overwriting.
+    if (exists(o)) throw FileError("cannot replace " + utf8(target.filename()) + ": " + utf8(old.filename()) + " from an interrupted sync is still there", ERROR_ALREADY_EXISTS);
+    if (ReplaceFileW(t.c_str(), w.c_str(), o.c_str(), REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, nullptr, nullptr)) return;
+    DWORD e = GetLastError();
+    // Some file systems have no ReplaceFile. Two renames in the same folder do the same job.
+    if (exists(t) && (e == ERROR_INVALID_FUNCTION || e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_PARAMETER) && !MoveFileExW(t.c_str(), o.c_str(), MOVEFILE_WRITE_THROUGH))
+        throw_file_error("replace", target, GetLastError());
+    if (!exists(t) && exists(o)) {
+        if (MoveFileExW(w.c_str(), t.c_str(), MOVEFILE_WRITE_THROUGH)) return;
+        e = GetLastError();
+        put_back(target, old);
+    }
+    throw_file_error("replace", target, e);
+}
+
+void copy_file_flushed(const fs::path& from, const fs::path& to) {
+    WinFile in(from, WinFile::Mode::hold), out(to, WinFile::Mode::create);
+    for (uint64_t at = 0, n = in.size(); at < n;) {
+        Bytes b = in.read(at, std::min<uint64_t>(n - at, 1 << 20));
+        out.write(b);
+        at += b.size();
+    }
+    out.flush();
+}
+
+bool process_running(const wchar_t* exe) {
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    // If Windows will not say, assume it is running: the caller only uses this to decide whether writing is safe.
+    if (s == INVALID_HANDLE_VALUE) return true;
+    PROCESSENTRY32W e{sizeof e};
+    bool found = false;
+    for (BOOL ok = Process32FirstW(s, &e); ok && !found; ok = Process32NextW(s, &e)) found = _wcsicmp(e.szExeFile, exe) == 0;
+    CloseHandle(s);
+    return found;
+}
+
+static void random_bytes(uint8_t* p, size_t n) {
+    if (BCryptGenRandom(nullptr, p, ULONG(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) throw std::runtime_error("no random numbers available");
+}
+uint32_t random_u32() { uint32_t v; random_bytes(reinterpret_cast<uint8_t*>(&v), 4); return v; }
+std::string new_uuid() {
+    uint8_t b[16];
+    random_bytes(b, 16);
+    b[6] = uint8_t((b[6] & 15) | 0x40);
+    b[8] = uint8_t((b[8] & 63) | 0x80);
+    std::string o;
+    for (int i = 0; i < 16; i++) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) o.push_back('-');
+        o.push_back("0123456789abcdef"[b[i] >> 4]);
+        o.push_back("0123456789abcdef"[b[i] & 15]);
+    }
+    return o;
+}
+std::string utc_now(bool iso) {
+    SYSTEMTIME t;
+    GetSystemTime(&t);
+    char b[48];
+    snprintf(b, sizeof b, "%04d-%02d-%02d%c%02d:%02d:%02d.%03d%s+00:00", t.wYear, t.wMonth, t.wDay, iso ? 'T' : ' ', t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, iso ? "" : " ");
+    return b;
+}
+
+} // namespace djsync
