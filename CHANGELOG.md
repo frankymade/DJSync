@@ -5,6 +5,7 @@ Each version has a part here. Its text becomes the page that **What's new** open
 ## 0.1.1
 
 - **Choose later** in the setup: look around first and pick your music folder when you are ready.
+- A sync right after you close Serato or rekordbox no longer takes the program for still open.
 
 ## 0.1.0
 

@@ -49,7 +49,7 @@ jobs:
         if: failure()
         run: |
           $log = 'out/x64/Testing/Temporary/LastTest.log'
-          if (Test-Path $log) { Select-String $log -Pattern 'ERROR:|TEST CASE:|Test Failed' -Context 0, 2 | Select-Object -First 8 | ForEach-Object { "::error title=Test::$(($_.ToString() -replace '%', '%25' -replace "`r?`n", '%0A'))" } }
+          if (Test-Path $log) { Select-String $log -Pattern 'ERROR:|Test Failed' -Context 2, 1 | Select-Object -First 8 | ForEach-Object { "::error title=Test::$(($_.ToString() -replace '%', '%25' -replace "`r?`n", '%0A'))" } }
 
       - name: Check the icons
         run: out/x64/Release/djsync-shots.exe --check

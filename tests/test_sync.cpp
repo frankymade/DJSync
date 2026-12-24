@@ -290,6 +290,16 @@ TEST_CASE("missing cues are only a deletion when the user deleted them") {
     }
 }
 
+TEST_CASE("the end of a program is noticed at once") {
+    TempDir tmp;
+    for (int i = 0; i < 25; i++) {
+        FakeProgram p(tmp.p);
+        CHECK(process_running(p.name.c_str()));
+        p.close();
+        CHECK_FALSE(process_running(p.name.c_str()));
+    }
+}
+
 TEST_CASE("changes for rekordbox wait until it is closed") {
     World w;
     w.in_serato({{0, cue(0, 1000)}, {1, cue(1, 2000)}});

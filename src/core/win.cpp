@@ -142,7 +142,13 @@ bool process_running(const wchar_t* exe) {
     if (s == INVALID_HANDLE_VALUE) return true;
     PROCESSENTRY32W e{sizeof e};
     bool found = false;
-    for (BOOL ok = Process32FirstW(s, &e); ok && !found; ok = Process32NextW(s, &e)) found = _wcsicmp(e.szExeFile, exe) == 0;
+    for (BOOL ok = Process32FirstW(s, &e); ok && !found; ok = Process32NextW(s, &e)) {
+        if (_wcsicmp(e.szExeFile, exe) != 0) continue;
+        // A busy PC lists a program for a moment after it has ended. One that may not be asked counts as running.
+        HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, e.th32ProcessID);
+        found = p ? WaitForSingleObject(p, 0) != WAIT_OBJECT_0 : GetLastError() != ERROR_INVALID_PARAMETER;
+        if (p) CloseHandle(p);
+    }
     CloseHandle(s);
     return found;
 }
