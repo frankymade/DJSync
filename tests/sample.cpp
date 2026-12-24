@@ -117,14 +117,13 @@ void SampleBackend::fill_preview(App& a) {
     p.chosen = true;
     p.tracks = 1248;
     for (auto& t : l.tracks) {
+        if (t.state == State::missing && p.lists[2].size() % 3 == 1) t.serato = {};
         const std::string name = t.title + "  \xE2\x80\x93  " + t.artist;
-        if (t.state == State::blocked) p.lists[3].push_back({name, sentence(t.note)});
-        else if (t.state == State::missing) p.lists[2].push_back({name, "Has Serato cues. Import it into rekordbox to sync them."});
-        else if (t.state != State::synced) p.lists[0].push_back({name, changes(t)});
-        if (t.conflict) p.lists[1].push_back({name, "Different cues. Serato wins."});
+        p.add(name, t, Program::serato);
         if (t.state == State::blocked || t.state == State::missing) continue;
         for (int k = 0; k < 8; k++) { p.to_serato += t.to_serato >> k & 1; p.to_rekordbox += t.to_rekordbox >> k & 1; }
     }
+    p.sort();
 }
 void SampleBackend::choose(const std::string& file, uint8_t, Program winner) {
     for (auto& c : app_.conflicts) if (c.file == file && c.kind == ConflictRow::open) { c.kind = ConflictRow::chosen; c.winner = winner; }

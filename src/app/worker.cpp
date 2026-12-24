@@ -573,11 +573,9 @@ void Worker::preview(const std::string& folder) {
             for (auto& v : r.views) {
                 const Track t = show(v);
                 const std::string name = v.artist.empty() ? v.title : v.title + "  \xE2\x80\x93  " + v.artist;
-                if (t.state == State::blocked) p.lists[3].push_back({name, sentence(t.note)});
-                else if (t.state == State::missing) p.lists[2].push_back({name, std::any_of(t.serato.begin(), t.serato.end(), [](auto& c) { return c.has_value(); }) ? "Has Serato cues. Import it into rekordbox to sync them." : "No cues yet"});
-                else if (t.state != State::synced) p.lists[0].push_back({name, changes(t)});
-                if (v.conflict) p.lists[1].push_back({name, primary_ == Program::serato ? "Different cues. Serato wins." : "Different cues. rekordbox wins."});
+                p.add(name, t, primary_);
             }
+            p.sort();
             previewed_ = std::move(r);
         } catch (const std::exception& e) { p.step = Preview::failed; p.problem = e.what(); }
         tell([this, c = j.cancel, p = std::move(p)]() mutable { if (!*c && app_.page() == Page::setup) app_.setup = std::move(p); });

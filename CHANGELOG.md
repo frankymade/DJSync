@@ -2,6 +2,10 @@
 
 Each version has a part here. Its text becomes the page that **What's new** opens in DJSync.
 
+## 0.1.3
+
+- The review before a sync is easier to follow: each tab says what it means, songs you have to add to rekordbox first are named that way, and the ones with cues are at the top.
+
 ## 0.1.2
 
 - Click the DJSync logo to see the version, who makes it and a link to GitHub.

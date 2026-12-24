@@ -193,6 +193,9 @@ int main(int argc, char** argv) {
         shot(p + "setup-no-rekordbox", 1280, 840, k, 0, setup([](Stage& s) { s.app.programs.rekordbox = {}; }));
         shot(p + "setup-reading", 1280, 840, k, 0, one([](Stage& s) { auto& p = s.app.setup; p.step = Preview::reading; p.folder = "D:\\Music\\House"; p.stage = "Reading Serato cues"; p.done = 512; p.total = 1248; p.part = 0.41f; }));
         shot(p + "setup-preview", 1280, 840, k, 0, one([](Stage& s) { s.backend.fill_preview(s.app); }));
+        for (int tab : {1, 2, 3}) shot(p + "setup-tab-" + std::to_string(tab), 1280, 840, k, 0, one([tab](Stage& s) { s.backend.fill_preview(s.app); s.run(0.5f); s.app.show_setup_list(tab); }));
+        for (int tab : {0, 2}) shot(p + "setup-none-" + std::to_string(tab), 1280, 840, k, 0, one([tab](Stage& s) { s.backend.fill_preview(s.app); auto& p = s.app.setup; p.lists[tab].clear(); if (!tab) { p.to_serato = p.to_rekordbox = 0; p.lists[1].clear(); } s.run(0.5f); s.app.show_setup_list(tab); }));
+        shot(p + "small-tab", 960, 620, k, 0, one([](Stage& s) { s.backend.fill_preview(s.app); auto& l = s.app.setup.lists; while (l[2].size() < 10394) l[2].push_back(l[2][0]); while (l[1].size() < 1000) l[1].push_back(l[1][0]); while (l[3].size() < 1000) l[3].push_back(l[3][0]); s.run(0.5f); s.app.show_setup_list(2); }));
         shot(p + "setup-failed", 1280, 840, k, 0, setup([](Stage& s) { s.app.setup.step = Preview::failed; s.app.setup.folder = "D:\\Music\\House"; s.app.setup.problem = "this folder is already part of D:\\Music"; }));
         shot(p + "conflicts", 1280, 840, k, 1248, page(Page::conflicts));
         shot(p + "conflicts-none", 1280, 840, k, 0, [&](Stage& s) { s.app.go(Page::conflicts, false); settle(s); });

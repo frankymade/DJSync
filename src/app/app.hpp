@@ -38,8 +38,10 @@ struct Preview {
     bool chosen = false;              // the user picked the folder, not DJSync
     int done = 0, total = 0, tracks = 0, to_serato = 0, to_rekordbox = 0;
     float part = 0;
-    struct Item { std::string title, text; };
-    std::vector<Item> lists[4];       // changes, conflicts, not in rekordbox, not supported
+    struct Item { std::string title, text; bool last = false; };
+    std::vector<Item> lists[4];       // will sync, conflicts, not in rekordbox, not supported
+    void add(const std::string& name, const Track& t, Program primary);
+    void sort();                      // of the tracks rekordbox does not have, those with cues come first
 };
 struct Update {
     enum Step { none, looking, newest, offered, fetching, ready, swapping, failed } step = none; // newest: the user asked, and there is nothing newer
@@ -136,6 +138,7 @@ public:
     void ask(Dialog d);
     void ask_held(LibraryView& f);   // about a sync that would delete many cues
     void offer_update(const std::string& version);
+    void show_setup_list(int i) { setup_list_ = i; } // for the pictures
     void show_update() { update_open_ = focus_update_ = true; about_ = false; }
     bool newer_version() const { return !fresh.version.empty() && (fresh.step == Update::offered || fresh.step == Update::failed); }
     bool shown() const { return visible_; } // the window, not only the icon next to the clock
