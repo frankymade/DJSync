@@ -1,7 +1,8 @@
 // Draws the real screens offscreen, at any size and scaling, and saves pictures and films of them.
-//   djsync-shots <folder> [only names containing this]
+//   djsync-shots <folder> [only names containing this] [cleartype]
 #include "sample.hpp"
 #include "app/format.hpp"
+#include "ui/fonts.hpp"
 #include "ui/window.hpp"
 #include "backends/imgui_impl_dx11.h"
 #include <Windows.h>
@@ -52,6 +53,7 @@ struct Stage {
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
         ui::anim::new_frame(dt);
+        ui::smooth_text();
         backend.step(dt);
         app.frame();
         ImGui::Render();
@@ -131,6 +133,7 @@ int main(int argc, char** argv) {
     if (std::string(argv[1]) == "--check") return check_icons();
     const std::filesystem::path dir = argv[1];
     const std::string only = argc > 2 ? argv[2] : "";
+    ui::stripes = argc > 3 && std::string(argv[3]) == "cleartype"; // gray otherwise, for pictures that are shown at other sizes
     std::filesystem::create_directories(dir);
     auto shot = [&](const std::string& name, int w, int h, float s, int tracks, auto&& act) {
         if (name.find(only) == std::string::npos) return;

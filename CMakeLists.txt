@@ -34,7 +34,7 @@ add_library(freetype STATIC
   ${FT}/src/base/ftsynth.c ${FT}/src/base/ftsystem.c ${FT}/src/autofit/autofit.c ${FT}/src/truetype/truetype.c ${FT}/src/cff/cff.c ${FT}/src/psaux/psaux.c
   ${FT}/src/psnames/psnames.c ${FT}/src/pshinter/pshinter.c ${FT}/src/sfnt/sfnt.c ${FT}/src/smooth/smooth.c ${FT}/src/gzip/ftgzip.c)
 target_include_directories(freetype SYSTEM PUBLIC ${FT}/include)
-target_compile_definitions(freetype PRIVATE FT2_BUILD_LIBRARY _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(freetype PRIVATE FT2_BUILD_LIBRARY TT_CONFIG_OPTION_GPOS_KERNING _CRT_SECURE_NO_WARNINGS)
 target_compile_options(freetype PRIVATE /W0)
 
 set(IMGUI third_party/imgui)
@@ -46,7 +46,7 @@ target_compile_definitions(imgui PUBLIC IMGUI_DEFINE_MATH_OPERATORS IMGUI_ENABLE
 target_compile_options(imgui PRIVATE /W0)
 target_link_libraries(imgui PUBLIC freetype d3d11 dxgi dwmapi)
 
-add_library(djsync_ui STATIC src/ui/anim.cpp src/ui/draw.cpp src/ui/fonts.cpp src/ui/window.cpp src/app/format.cpp src/app/library_view.cpp src/app/app.cpp src/app/pages.cpp)
+add_library(djsync_ui STATIC src/ui/anim.cpp src/ui/draw.cpp src/ui/fonts.cpp src/ui/glass.cpp src/ui/window.cpp src/app/format.cpp src/app/library_view.cpp src/app/app.cpp src/app/pages.cpp)
 target_compile_definitions(djsync_ui PRIVATE DJSYNC_VERSION="${PROJECT_VERSION}")
 target_include_directories(djsync_ui PUBLIC src)
 target_compile_definitions(djsync_ui PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)

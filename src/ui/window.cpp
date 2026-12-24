@@ -70,12 +70,20 @@ void read_motion_setting() {
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
     windows_reduces_motion = !on;
 }
-void read_refresh_rate() {
+// Its refresh rate, and how Windows smooths letters on it.
+void read_screen() {
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof mi;
     DEVMODEW m{};
     m.dmSize = sizeof m;
     if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi) && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &m) && m.dmDisplayFrequency > 1) frame_times.refresh = 1.0f / float(m.dmDisplayFrequency);
+    BOOL smooth = FALSE;
+    UINT kind = 0, order = FE_FONTSMOOTHINGORIENTATIONRGB;
+    SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &smooth, 0);
+    SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &kind, 0);
+    SystemParametersInfoW(SPI_GETFONTSMOOTHINGORIENTATION, 0, &order, 0);
+    const bool upright = m.dmDisplayOrientation == DMDO_DEFAULT; // on a turned screen the stripes lie flat
+    stripes = !smooth || kind != FE_FONTSMOOTHINGCLEARTYPE || !upright ? 0 : order == FE_FONTSMOOTHINGORIENTATIONBGR ? -1 : 1;
 }
 void remember_place() {
     if (!where || !hwnd || IsIconic(hwnd)) return;
@@ -157,6 +165,7 @@ void render() {
     was_idle = false;
     ImGui::NewFrame();
     anim::new_frame(ImGui::GetIO().DeltaTime);
+    smooth_text();
     draw_frame();
     ImGui::Render();
     ImVec4 c = ImGui::ColorConvertU32ToFloat4(color::canvas);
@@ -260,9 +269,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER: render(); return 0;
     case WM_ACTIVATE: shell.active = LOWORD(w) != WA_INACTIVE; shell.focused_now |= shell.active; break;
     case kWake: return 0; // `wake` is set above
-    case WM_MOVE: read_refresh_rate(); return 0;
-    case WM_DISPLAYCHANGE: read_refresh_rate(); break;
-    case WM_SETTINGCHANGE: read_motion_setting(); break;
+    case WM_MOVE: read_screen(); return 0;
+    case WM_DISPLAYCHANGE: read_screen(); break;
+    case WM_SETTINGCHANGE: read_motion_setting(); read_screen(); break;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: ValidateRect(h, nullptr); render(); return 0;
     case WM_SYSCOMMAND: if ((w & 0xFFF0) == SC_KEYMENU) return 0; break; // Alt alone must not freeze the window
@@ -341,7 +350,7 @@ int run_window(const wchar_t* title, Place& place, const std::function<void()>& 
         SetWindowPlacement(hwnd, &p);
     }
     where = &place;
-    read_refresh_rate();
+    read_screen();
     draw_frame = frame;
     last = std::chrono::steady_clock::now();
     render(); // the first picture is ready before the window shows

@@ -27,12 +27,12 @@ namespace size { // logical pixels, multiplied by the monitor scale when drawn
 constexpr float window_w = 1280, window_h = 840, min_w = 960, min_h = 620;
 constexpr float half = 4, gap = 8, step = 12, pad = 16, page = 24, wide = 32; // the spacing steps
 constexpr float line = 20;                                                     // from one line of body text to the next
-constexpr float pair = 9;                                                      // two lines around one middle: each this far from it
+constexpr float pair = 10;                                                     // two lines around one middle: each this far from it
 constexpr float column = 960;                                                  // pages without a cue strip do not get wider than this
 constexpr float title_bar = 48, caption_w = 46, control = 36, control_pad = 14;
 constexpr float header = 88, toolbar = 52, list_head = 40, row = 52, inspector = 180;
 constexpr float col_title_min = 236, col_title_max = 420, col_title_share = 0.25f, col_length = 56, col_status = 172, status_icon = 24;
-constexpr float rail_gap = 18, rail_h = 2, cue_w = 4, cue_h = 12, cue_reach = 6, pad_badge = 20, pad_label_w = 84;
+constexpr float rail_gap = 20, rail_h = 2, cue_w = 4, cue_h = 12, cue_reach = 6, pad_badge = 20, pad_label_w = 76;
 constexpr float scrollbar = 6, scrollbar_edge = 3, scrollbar_min = 32;
 constexpr float icon = 16, icon_small = 14, hairline = 1, focus_ring = 2;
 constexpr float segment_in = 3;                 // between a group of choices and the plate on the chosen one
@@ -56,7 +56,7 @@ constexpr float shadow_layers = 8, shadow_step = 2, shadow_drop = 4;
 
 namespace radius { constexpr float control = 8, panel = 12, small = 6, pill = 2; }
 
-namespace type { constexpr float eyebrow = 11, body = 13, strong = 15, brand = 17, title = 24; }
+namespace type { constexpr float eyebrow = 12, body = 14, strong = 16, brand = 17, title = 24; }
 
 namespace time { // seconds
 constexpr float hover = 0.12f, press = 0.10f, change = 0.20f, enter = 0.24f, scroll = 0.22f;

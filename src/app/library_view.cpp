@@ -193,7 +193,7 @@ void LibraryView::header(ImRect r) {
     else if (phase == Phase::unavailable) s = lib.folder;
     else s = joined(joined(lib.folder, plural(count_.tracks, "track", "tracks")), phase == Phase::done ? "Synced just now" : lib.synced.empty() ? "Not synced yet" : "Synced " + moment(lib.synced));
     const float y = cy + px(size::title_down);
-    const float e = numbers(d, fonts.regular, type::body, x, y, color::muted, s, room);
+    const float e = (busy ? numbers : text)(d, fonts.regular, type::body, x, y, color::muted, s, room);
     const float ok = anim::to(ImHashStr("synced"), phase == Phase::done ? 1.0f : 0.0f, time::change);
     if (ok > 0 && e + px(size::page + size::half) < sync.Min.x) icon_at(d, icon::check, e + px(size::pad), y, fade(color::text, ok), size::icon_small);
 
@@ -316,7 +316,7 @@ void LibraryView::row(ImDrawList* d, int index, float y, float hover, bool selec
     }
     const float in = anim::enter(ImHashData(&index, sizeof index, 77 + int(t.state)), time::enter) * alpha;
     icon_at(d, glyph, col_.status + px(size::icon) / 2, cy, fade(mark, in));
-    numbers(d, fonts.regular, type::body, col_.status + px(size::status_icon), cy, fade(ink, in), s, col_.status_w - px(size::status_icon));
+    text(d, fonts.regular, type::body, col_.status + px(size::status_icon), cy, fade(ink, in), s, col_.status_w - px(size::status_icon));
 }
 
 void LibraryView::list(ImRect r) {
@@ -470,7 +470,7 @@ void LibraryView::inspector(ImRect r) {
     text(d, fonts.regular, type::body, x0, y3, color::muted, "rekordbox");
     for (int p = 0; p < 8; p++) {
         const auto &a = t.serato[size_t(p)], &b = t.rekordbox[size_t(p)];
-        const float x = x0 + lw + cw * p, bs = px(size::pad_badge), room = cw - px(size::gap);
+        const float x = x0 + lw + cw * p, bs = px(size::pad_badge), room = cw - px(size::half);
         const Cue* c = a ? &*a : b ? &*b : nullptr;
         ImVec2 m(x, ImFloor(y0 - bs / 2));
         const char letter[2] = {char('A' + p), 0};

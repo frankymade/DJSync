@@ -1,4 +1,5 @@
 #include "ui/draw.hpp"
+#include "ui/fonts.hpp"
 #include <cstdio>
 
 namespace ui {
@@ -24,7 +25,34 @@ void apply_style() {
     s.Colors[ImGuiCol_TextSelectedBg] = ImGui::ColorConvertU32ToFloat4(color::selection);
 }
 
-float width(ImFont* f, float size, std::string_view s) { return s.empty() ? 0 : f->CalcTextSizeA(px(size), FLT_MAX, 0, s.data(), s.data() + s.size()).x; }
+// Draws or only measures one line. Letters stand at their exact place, not on whole pixels, with pairs like "Vo" moved together.
+// `cells` gives every digit the same room, so a number does not wobble while it counts. Stops before `max_w`.
+static float run(ImDrawList* d, ImFont* f, float size, ImVec2 at, ImU32 c, std::string_view s, bool cells = false, float max_w = FLT_MAX, size_t* fits = nullptr) {
+    ImFontBaked* b = f->GetFontBaked(px(size));
+    float x = 0, cell = 0;
+    if (cells) for (ImWchar n = '0'; n <= '9'; n++) cell = ImMax(cell, b->FindGlyph(n)->AdvanceX);
+    unsigned before = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned ch = 0;
+        const size_t n = size_t(ImMax(1, ImTextCharFromUtf8(&ch, s.data() + i, s.data() + s.size())));
+        const ImFontGlyph* g = b->FindGlyph(ImWchar(ch));
+        const bool digit = cells && ch >= '0' && ch <= '9';
+        if (before && !digit) x += kerning(f, b->Size, before, ch);
+        const float w = digit ? cell : g->AdvanceX, in = at.x + x + (w - g->AdvanceX) / 2;
+        if (x + w > max_w) break;
+        if (d && g->Visible) {
+            d->PrimReserve(6, 4);
+            d->PrimRectUV({in + g->X0, at.y + g->Y0}, {in + g->X1, at.y + g->Y1}, {g->U0, g->V0}, {g->U1, g->V1}, c);
+        }
+        x += w;
+        before = digit ? 0 : ch;
+        i += n;
+    }
+    if (fits) *fits = i;
+    return x;
+}
+float width(ImFont* f, float size, std::string_view s) { return run(nullptr, f, size, {}, 0, s); }
 
 // Capitals of Inter and Sora are about 0.73 of the size and sit on a baseline at about 0.97.
 static float top_of(ImFont* f, float size, float cy) {
@@ -33,44 +61,23 @@ static float top_of(ImFont* f, float size, float cy) {
 }
 float text(ImDrawList* d, ImFont* f, float size, float x, float cy, ImU32 c, std::string_view s, float max_w) {
     if (s.empty() || (c & IM_COL32_A_MASK) == 0) return x;
-    ImVec2 p(ImFloor(x), top_of(f, size, cy));
-    const char* b = s.data();
-    float w = width(f, size, s);
-    if (max_w <= 0 || w <= max_w) { d->AddText(f, px(size), p, c, b, b + s.size()); return x + w; }
+    const ImVec2 p(ImFloor(x), top_of(f, size, cy));
+    if (max_w <= 0 || width(f, size, s) <= max_w) return x + run(d, f, size, p, c, s);
     constexpr std::string_view dots = "\xE2\x80\xA6";
-    float dw = width(f, size, dots);
-    const char* end = b;
-    float cut = f->CalcTextSizeA(px(size), ImMax(1.0f, max_w - dw), 0, b, b + s.size(), &end).x;
-    while (end > b && end[-1] == ' ') { end--; cut = width(f, size, {b, size_t(end - b)}); }
-    d->AddText(f, px(size), p, c, b, end);
-    d->AddText(f, px(size), {ImFloor(p.x + cut), p.y}, c, dots.data(), dots.data() + dots.size());
-    return x + cut + dw;
+    size_t end = 0;
+    run(nullptr, f, size, {}, 0, s, false, ImMax(1.0f, max_w - width(f, size, dots)), &end);
+    while (end && s[end - 1] == ' ') end--;
+    const float cut = run(d, f, size, p, c, s.substr(0, end));
+    return x + cut + run(d, f, size, {p.x + cut, p.y}, c, dots);
 }
 
-static size_t char_len(std::string_view s, size_t i) {
-    size_t n = 1;
-    while (i + n < s.size() && (s[i + n] & 0xC0) == 0x80) n++;
-    return n;
-}
-static float digit_w(ImFont* f, float size) { return ImCeil(width(f, size, "0")); }
-float digits_width(ImFont* f, float size, std::string_view s) {
-    float w = 0;
-    for (size_t i = 0, n; i < s.size(); i += n) { n = char_len(s, i); w += s[i] >= '0' && s[i] <= '9' ? digit_w(f, size) : width(f, size, s.substr(i, n)); }
-    return w;
-}
+float digits_width(ImFont* f, float size, std::string_view s) { return run(nullptr, f, size, {}, 0, s, true); }
 float numbers(ImDrawList* d, ImFont* f, float size, float x, float cy, ImU32 c, std::string_view s, float max_w) {
     return digits_width(f, size, s) <= max_w ? digits(d, f, size, x, cy, c, s) : text(d, f, size, x, cy, c, s, max_w);
 }
 float digits(ImDrawList* d, ImFont* f, float size, float x, float cy, ImU32 c, std::string_view s, float align) {
     x -= digits_width(f, size, s) * align;
-    for (size_t i = 0, n; i < s.size(); i += n) {
-        n = char_len(s, i);
-        std::string_view ch = s.substr(i, n);
-        float w = width(f, size, ch), cell = ch[0] >= '0' && ch[0] <= '9' ? digit_w(f, size) : w;
-        text(d, f, size, x + (cell - w) / 2, cy, c, ch);
-        x += cell;
-    }
-    return x;
+    return x + run(d, f, size, {ImFloor(x + 0.5f), top_of(f, size, cy)}, c, s, true);
 }
 void icon_at(ImDrawList* d, const char* i, float cx, float cy, ImU32 c, float size) {
     const float s = px(size); // every icon is drawn in a square of this size, with its middle in the middle
@@ -162,8 +169,8 @@ bool button(const char* id, ImRect r, const char* label, const char* glyph, Look
     if (look == Look::plain) {
         d->AddRectFilled(r.Min, r.Max, fade(mix(color::fill, color::line, h.press), ImMax(h.hover, h.press)), px(radius::control));
         const ImU32 c = enabled ? mix(label ? color::soft : color::muted, color::text, h.hover) : color::dim;
-        const float x = label ? digits(d, fonts.medium, type::body, ImFloor(r.GetCenter().x - (digits_width(fonts.medium, type::body, label) + (glyph ? px(size::icon + size::gap) : 0)) / 2) + (glyph ? px(size::icon + size::gap) : 0), r.GetCenter().y, c, label) : 0;
-        if (glyph) icon_at(d, glyph, label ? x - digits_width(fonts.medium, type::body, label) - px(size::gap) - px(size::icon) / 2 : r.GetCenter().x, r.GetCenter().y, c);
+        const float x = label ? text(d, fonts.medium, type::body, ImFloor(r.GetCenter().x - (width(fonts.medium, type::body, label) + (glyph ? px(size::icon + size::gap) : 0)) / 2) + (glyph ? px(size::icon + size::gap) : 0), r.GetCenter().y, c, label) : 0;
+        if (glyph) icon_at(d, glyph, label ? x - width(fonts.medium, type::body, label) - px(size::gap) - px(size::icon) / 2 : r.GetCenter().x, r.GetCenter().y, c);
         focus_ring(d, h, radius::control);
         return h.clicked && enabled;
     }
@@ -174,13 +181,13 @@ bool button(const char* id, ImRect r, const char* label, const char* glyph, Look
     d->AddRectFilled(r.Min, r.Max, mix(color::surface, mix(dark, light, solid), on), px(radius::control));
     if (solid < 1 || on < 1) d->AddRect(r.Min, r.Max, fade(mix(color::line, color::line_hover, h.hover * on), 1 - solid * on), px(radius::control), line_px(size::hairline));
     ImU32 ink = mix(color::dim, mix(color::text, color::on_light, solid), on);
-    float w = digits_width(fonts.medium, type::body, label), g = glyph ? px(size::icon + size::gap) : 0, x = ImFloor(r.GetCenter().x - (w + g) / 2);
+    float w = width(fonts.medium, type::body, label), g = glyph ? px(size::icon + size::gap) : 0, x = ImFloor(r.GetCenter().x - (w + g) / 2);
     if (glyph) icon_at(d, glyph, x + px(size::icon) / 2, r.GetCenter().y, ink);
-    digits(d, fonts.medium, type::body, x + g, r.GetCenter().y, ink, label);
+    text(d, fonts.medium, type::body, x + g, r.GetCenter().y, ink, label);
     focus_ring(d, h, radius::control);
     return h.clicked && enabled;
 }
-float button_width(const char* label, const char* glyph) { return ImMax(px(size::button_min), ImCeil(digits_width(fonts.medium, type::body, label)) + (glyph ? px(size::icon + size::gap) : 0) + px(size::control_pad) * 2); }
+float button_width(const char* label, const char* glyph) { return ImMax(px(size::button_min), ImCeil(width(fonts.medium, type::body, label)) + (glyph ? px(size::icon + size::gap) : 0) + px(size::control_pad) * 2); }
 
 bool toggle(const char* id, ImVec2 at, bool on) {
     ImDrawList* d = ImGui::GetWindowDrawList();

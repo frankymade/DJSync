@@ -127,7 +127,7 @@ void App::libraries(ImRect area) {
         }
         const float mid = b.empty() ? cy : cy - up;
         icon_at(d, glyph, sx + px(size::icon) / 2, mid, mark);
-        digits(d, fonts.regular, type::body, sx + px(size::status_icon), mid, ink, a);
+        text(d, fonts.regular, type::body, sx + px(size::status_icon), mid, ink, a);
         text(d, fonts.regular, type::body, sx + px(size::status_icon), cy + up, color::muted, b, px(size::col_state) - px(size::status_icon));
         progress_line(ImGui::GetID("busy"), r.Min.x + pad, r.Max.x - pad, r.Max.y - px(size::gap), busy(f), f.part);
         bool press = false;
@@ -249,7 +249,7 @@ void App::setup_result(ImRect r) {
         for (int i = ImMax(0, int(off / rh)); i < int(list.size()) && v.Min.y + rh * float(i) - off < v.Max.y; i++) {
             const float y = v.Min.y + rh * float(i) - off, cy = ImFloor(y + rh / 2);
             text(d, fonts.regular, type::body, r.Min.x, cy, color::text, list[size_t(i)].title, half - px(size::page));
-            numbers(d, fonts.regular, type::body, r.Min.x + half, cy, color::muted, list[size_t(i)].text, half);
+            text(d, fonts.regular, type::body, r.Min.x + half, cy, color::muted, list[size_t(i)].text, half);
             if (ImRect(r.Min.x + half, y, r.Max.x, y + rh).Contains(ImGui::GetIO().MousePos) && scroll_setup_.over() && width(fonts.regular, type::body, list[size_t(i)].text) > half) tooltip({r.Min.x + half + half / 2, cy - px(size::gap)}, list[size_t(i)].text);
             divider(r.Min.x, r.Max.x, y + rh - line_px(size::hairline));
         }
@@ -373,8 +373,8 @@ void App::history_page(ImRect area) {
         if (x.conflicts) more = joined(more, plural(x.conflicts, "conflict", "conflicts"));
         if (x.problems) more = joined(more, plural(x.problems, "problem", "problems"));
         icon_at(d, x.was_restore ? icon::undo : icon::sync, c.Min.x + px(size::icon) / 2, cy, color::muted);
-        numbers(d, fonts.medium, type::body, c.Min.x + px(size::wide), cy - px(size::pair), color::text, what, room);
-        numbers(d, fonts.regular, type::body, c.Min.x + px(size::wide), cy + px(size::pair), color::muted, more, room);
+        text(d, fonts.medium, type::body, c.Min.x + px(size::wide), cy - px(size::pair), color::text, what, room);
+        text(d, fonts.regular, type::body, c.Min.x + px(size::wide), cy + px(size::pair), color::muted, more, room);
         if (!x.can_restore) text(d, fonts.regular, type::body, c.Max.x - width(fonts.regular, type::body, "Backup deleted"), cy, color::dim, "Backup deleted");
         else if (button("restore", {c.Max.x - bw, cy - k / 2, c.Max.x, cy + k / 2}, label, nullptr, Look::quiet, !restoring)) {
             const std::string id = x.id;

@@ -51,6 +51,7 @@ third_party/    pinned, vendored source
 - A normal resizable window with a custom title bar, so snap and the Windows 11 snap menu keep working.
 - Springs keep their velocity when retargeted, stepped so that 60, 144 and 240 Hz give the same result.
 - Fonts and icons are embedded, because DJSync ships as one exe.
+- Letters stand at their exact position with kerning, not on whole pixels, and follow the ClearType setting of Windows (`src/ui/fonts.cpp`, `src/ui/glass.cpp`).
 - Ease-out for things entering or leaving, ease-in-out for things moving on screen, never ease-in. Most motion stays under 300 ms. Nothing animates on keyboard-triggered actions. Reduced motion keeps fades and drops movement.
 
 ## Dependencies
@@ -103,7 +104,7 @@ Done. Setup, Libraries, Library detail, Conflicts, History and Settings run on t
 - If rekordbox is open, its cues wait and are added when its process ends. The app sleeps on the process handle.
 - `src/app/format.cpp` turns the exact cause of a skipped track into what happened and what to do next.
 - `djsync-shots <folder>` draws every screen and state offscreen at 100, 150 and 200% and records a film. `djsync-shots --check` measures that every icon is centered.
-- `DJSync --frame-log <file>` writes frame times and missed refreshes. Measured on Windows 10 (19045) at 120 Hz with 5,000 made-up tracks: 24.3 s of syncing, 2,940 frames, no missed refresh, longest frame 3.7 ms of work.
+- `DJSync --frame-log <file>` writes frame times and missed refreshes. Measured on Windows 10 (19045) at 120 Hz with 5,000 made-up tracks: about 24 s of syncing and 2,940 frames per run, with 0 and 4 missed refreshes in two runs. The longest frame took 5.7 ms of the 8.3 ms available.
 
 ### Phase 4: tray
 Flyout, menu, start with Windows, auto-sync.
