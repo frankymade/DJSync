@@ -59,6 +59,8 @@ std::vector<LibTrack> SeratoProvider::read(const std::vector<fs::path>& files) {
             SeratoTags s = read_serato_tags(f);
             // A file that cannot be read is an error, never "no cues".
             t.cues = serato::hot_cues(marker_tags(s), s.container == "m4a");
+            t.has_tags = s.markers1 || s.markers2;
+            if (s.container == "m4a") t.offset = m4a_offset_ms(f);
             plan_tags(f, marker_tags(s)); // only recognised layouts may be written
         } catch (const std::exception& e) { t.problem = e.what(); }
         out.push_back(std::move(t));
@@ -73,19 +75,42 @@ std::vector<LibResult> SeratoProvider::write(Snapshot& snap, const std::vector<L
         try {
             SeratoTags s = read_serato_tags(e.file);
             r.changed = snap.write_tags(e.file, serato::apply_edits(marker_tags(s), s.container, e.edits)).has_value();
+        } catch (const FileError& x) { r.error = x.what(); r.in_use = x.in_use();
         } catch (const std::exception& x) { r.error = x.what(); }
         out.push_back(std::move(r));
     }
     return out;
 }
 
-std::vector<RbTrack> RekordboxProvider::tracks() const {
+std::string quick_state(const fs::path& db) {
+    std::string s;
+    for (const wchar_t* x : {L"", L"-wal"}) {
+        fs::path p = db;
+        p += x;
+        std::error_code e;
+        auto n = fs::file_size(p, e);
+        if (e || (*x && !n)) continue;
+        s += std::to_string(n) + "@" + std::to_string(fs::last_write_time(p).time_since_epoch().count()) + " ";
+    }
+    return s;
+}
+
+std::vector<RbTrack> RekordboxProvider::tracks() {
     // Never open the real file: SQLite may create side files next to it.
     fs::path dir = scratch_ / ("read-" + new_uuid());
     fs::create_directories(dir);
     struct Cleanup { const fs::path& d; ~Cleanup() { std::error_code e; fs::remove_all(d, e); } } clean{dir};
-    copy_database(db_, dir);
+    // rekordbox may save while this copies. A copy taken across a save is not one consistent state.
+    for (int i = 0;; i++) {
+        state_ = quick_state(db_);
+        copy_database(db_, dir, true);
+        if (quick_state(db_) == state_) break;
+        if (i == 4) throw std::runtime_error("rekordbox is busy saving. Try again in a moment");
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+    }
     Db d = Db::open_rekordbox(dir / db_.filename());
+    read_only_ = djsync::why_read_only(d);
     return read_tracks(d);
 }
 
@@ -96,11 +121,13 @@ std::vector<LibTrack> RekordboxProvider::read(const std::vector<fs::path>& files
     for (auto& f : files) {
         LibTrack t{f, {}, {}};
         auto it = by.find(path_key(f));
-        if (it == by.end()) t.problem = "not in the rekordbox collection";
+        if (it == by.end()) t.problem = kNotInCollection;
         else if (it->second.size() > 1) t.problem = "in the rekordbox collection twice";
-        else
+        else {
+            t.id = it->second[0].id;
             for (auto& c : it->second[0].cues)
                 if (auto s = c.slot()) t.cues.push_back({*s, int32_t(c.in_ms), rekordbox_rgb(c.color_table), c.comment, c.out_ms != -1});
+        }
         std::sort(t.cues.begin(), t.cues.end(), [](auto& a, auto& b) { return a.slot < b.slot; });
         out.push_back(std::move(t));
     }
@@ -108,19 +135,23 @@ std::vector<LibTrack> RekordboxProvider::read(const std::vector<fs::path>& files
 }
 
 std::vector<LibResult> RekordboxProvider::write(Snapshot& snap, const std::vector<LibEdit>& edits) {
-    std::map<std::string, std::vector<std::string>> ids;
-    for (auto& t : tracks()) if (!t.path.empty()) ids[path_key(from_utf8(t.path))].push_back(t.id);
+    const std::string planned = state_;
+    std::map<std::string, std::vector<RbTrack>> ids;
+    for (auto& t : tracks()) if (!t.path.empty()) ids[path_key(from_utf8(t.path))].push_back(std::move(t));
+    if (!planned.empty() && planned != state_) throw std::runtime_error("the rekordbox library changed during the sync. Sync again");
     std::vector<LibResult> out;
     std::vector<RbTrackEdit> work;
     std::vector<size_t> at;
     for (auto& e : edits) {
         out.push_back({e.file, false, {}});
         auto it = ids.find(path_key(e.file));
-        if (it == ids.end() || it->second.size() != 1) { out.back().error = it == ids.end() ? "not in the rekordbox collection" : "in the rekordbox collection twice"; continue; }
-        RbTrackEdit t{it->second[0], {}};
+        if (it == ids.end() || it->second.size() != 1) { out.back().error = it == ids.end() ? kNotInCollection : std::string("in the rekordbox collection twice"); continue; }
+        RbTrackEdit t{it->second[0].id, {}};
         for (auto& c : e.edits) {
             RbEdit r{c.slot, {}};
             if (c.to) r.to = RbValue{c.to->ms, nearest_rekordbox_color(c.to->rgb), c.to->name};
+            // A pad on the default color is drawn green. Keep it on the default instead of naming that green.
+            for (auto& old : it->second[0].cues) if (r.to && old.slot() == c.slot && !old.color_table && c.to->rgb == rekordbox_rgb({})) r.to->color_table.reset();
             t.edits.push_back(r);
         }
         work.push_back(t);

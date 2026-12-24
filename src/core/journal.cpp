@@ -1,5 +1,6 @@
 #include "core/journal.hpp"
 #include <algorithm>
+#include <set>
 
 namespace djsync {
 namespace fs = std::filesystem;
@@ -66,7 +67,7 @@ std::optional<FileChange> Snapshot::write_tags(const fs::path& file, const serat
 }
 
 std::vector<RbResult> Snapshot::write_rekordbox(const fs::path& db, const std::vector<RbTrackEdit>& tracks) {
-    if (process_running(L"rekordbox.exe")) throw std::runtime_error("rekordbox is open. Close it, then try again");
+    if (process_running(rekordbox_exe)) throw std::runtime_error("rekordbox is open. Close it, then try again");
     const std::string before = database_state(db);
     fs::path backup = dir_ / "rekordbox", work = dir_ / "work";
     fs::create_directory(backup);
@@ -91,9 +92,13 @@ std::vector<RbResult> Snapshot::write_rekordbox(const fs::path& db, const std::v
     auto result = apply_to_copy(work / db.filename(), tracks);
     if (std::none_of(result.begin(), result.end(), [](auto& r) { return r.changed > 0; })) return result;
     // Tracks that were skipped have nothing to restore.
-    for (auto& a : old)
-        if (std::any_of(result.begin(), result.end(), [&](auto& t) { return t.content_id == a[0] && t.changed > 0; })) db_.exec("INSERT INTO old_cues VALUES (?,?,?,?,?)", a);
+    std::set<std::string> changed;
+    for (auto& t : result) if (t.changed > 0) changed.insert(t.content_id);
+    db_.exec("BEGIN"); // an error leaves this open, and closing the backup then drops it
+    for (auto& a : old) if (changed.count(*a[0])) db_.exec("INSERT INTO old_cues VALUES (?,?,?,?,?)", a);
+    db_.exec("COMMIT");
     db_.exec("INSERT INTO rekordbox VALUES (?,0,?,?)", {utf8(fs::absolute(db)), before, database_state(work / db.filename())});
+    step("database recorded");
     swap_database(db, work / db.filename(), before);
     db_.exec("UPDATE rekordbox SET done=1");
     return result;
@@ -159,6 +164,64 @@ Snapshot::Restored Snapshot::restore(Snapshot& undo) const {
             }
             out.database = true;
         } catch (const std::exception& e) { out.problems.push_back(std::string("rekordbox: ") + e.what()); }
+    }
+    return out;
+}
+
+// One interrupted replacement. `was` and `now` are the states before and after it. True once nothing is left to do.
+template <class State, class Sound>
+static bool settle(const fs::path& p, const std::string& was, const std::string& now, State state, Sound sound) {
+    fs::path old = p, tmp = p;
+    old += kOldSuffix;
+    tmp += kTempSuffix;
+    std::error_code e;
+    const bool have = fs::exists(long_path(p), e), kept = fs::exists(long_path(old), e);
+    if (!have && !kept) return !fs::exists(long_path(tmp), e) && fs::exists(long_path(p.parent_path()), e); // the drive may be unplugged
+    if (kept) {
+        std::string s = have ? state(p) : "";
+        if (!have || (s != now && s != was && !sound(p, old))) {
+            if (state(old) != was) return false;
+            put_back(p, old);
+        } else remove_quietly(old);
+    }
+    remove_quietly(tmp); // never the only copy: the target exists here
+    return true;
+}
+
+std::vector<std::string> recover(const fs::path& root) {
+    std::vector<std::string> out;
+    for (auto& dir : list_snapshots(root)) {
+        std::error_code e;
+        fs::remove_all(dir / "work", e);
+        try {
+            Snapshot s = Snapshot::open(dir);
+            auto each = [&](const char* table, auto state, auto sound) {
+                for (auto& r : s.db().query(std::string("SELECT rowid, path, before, after FROM ") + table + " WHERE done=0")) {
+                    fs::path p = from_utf8(*r[1]);
+                    try {
+                        if (settle(p, *r[2], *r[3], state, sound)) s.db().exec(std::string("UPDATE ") + table + " SET done=1 WHERE rowid=?", {r[0]});
+                        else out.push_back(utf8(p) + " was left unfinished by an interrupted sync and could not be repaired. Both copies were kept");
+                    } catch (const std::exception& x) { out.push_back(utf8(p.filename()) + ": " + x.what()); }
+                }
+            };
+            each("files", [](const fs::path& p) { return hex(hash_file(p)); },
+                 // Another program changed the new file since. It is fine if the audio is intact.
+                 [](const fs::path& p, const fs::path& old) { try { return fingerprint(p).audio == fingerprint(old).audio; } catch (...) { return false; } });
+            each("rekordbox", [](const fs::path& p) { return database_state(p); },
+                 // rekordbox has used the new database since. Check a copy, so nothing is created beside the real one.
+                 [&](const fs::path& p, const fs::path&) {
+                     fs::path w = dir / "work";
+                     bool good = false;
+                     try {
+                         fs::create_directory(w);
+                         copy_database(p, w, true);
+                         good = Db::open_rekordbox(w / p.filename(), true).query("PRAGMA integrity_check")[0][0] == "ok";
+                     } catch (...) {}
+                     std::error_code x;
+                     fs::remove_all(w, x);
+                     return good;
+                 });
+        } catch (const std::exception& x) { out.push_back("backup " + utf8(dir.filename()) + ": " + x.what()); }
     }
     return out;
 }

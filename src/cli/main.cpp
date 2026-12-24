@@ -1,4 +1,4 @@
-#include "core/journal.hpp"
+#include "core/engine.hpp"
 #include "core/mpeg.hpp"
 #include "core/rekordbox.hpp"
 #include "core/serato.hpp"
@@ -287,11 +287,56 @@ static int apply(const fs::path& snapshots, const fs::path& db, const fs::path& 
     return failed ? 1 : 0;
 }
 
+#include "core/engine.hpp"
 static int restore(const fs::path& snapshot, const fs::path& db, bool real) {
     require_copy(snapshot);
     if (fs::exists(db) && !real) require_copy(db);
     Snapshot undo = Snapshot::create(snapshot.parent_path());
     auto r = Snapshot::open(snapshot).restore(undo);
+    printf("files restored exactly %d, cue tags only %d, already as before %d, rekordbox %s\n", r.files, r.cues_only, r.unchanged, r.database ? "restored" : "unchanged");
+    for (auto& p : r.problems) printf("problem: %s\n", p.c_str());
+    return r.problems.empty() ? 0 : 1;
+}
+
+static int sync(int argc, wchar_t** argv) {
+    fs::path data = argv[2], folder = argv[3], db = argv[4];
+    SyncOptions o;
+    bool wait = false;
+    for (int i = 5; i < argc; i++) {
+        std::wstring_view a = argv[i];
+        if (a == L"--preview") o.preview = true;
+        else if (a == L"--primary-rekordbox") o.primary = Side::rekordbox;
+        else if (a == L"--allow-deletes") o.allow_deletes = true;
+        else if (a == L"--wait") wait = true;
+        else throw std::runtime_error("unknown option " + u8(argv[i]));
+    }
+    require_copy(data / "x");
+    if (!o.preview) { require_copy(folder / "x"); require_copy(db); }
+    Engine e(data, db);
+    for (auto& p : e.repairs()) printf("repair: %s\n", p.c_str());
+    for (;;) {
+        SyncReport r = e.sync(folder, o);
+        printf("%zu tracks, %zu opened. %s %d to Serato, %d to rekordbox, %d conflicts, %d tracks lose a cue\n", r.tracks, r.read, o.preview ? "Would write" : "Wrote", r.to_serato, r.to_rekordbox, r.conflicts, r.deletes);
+        if (r.ask_deletes) printf("Nothing was written: this would delete cues from %d tracks. Use --allow-deletes to go ahead\n", r.deletes);
+        if (!r.rekordbox_problem.empty()) printf("rekordbox: %s\n", r.rekordbox_problem.c_str());
+        if (r.put_back) printf("%d cues put back after Serato saved over them\n", r.put_back);
+        if (r.serato_open && r.to_serato) printf("Serato is open: load changed tracks again\n");
+        std::map<std::string, int> why;
+        for (auto& p : r.problems) why["problem: " + p.text]++;
+        for (auto& p : r.not_in_rekordbox) why[p.text]++;
+        for (auto& p : r.notes) why["note: " + p.text]++;
+        for (auto& [k, n] : why) printf("%5d  %s\n", n, k.c_str());
+        if (!r.snapshot.empty()) printf("backup %s\n", u8(r.snapshot.filename().wstring()).c_str());
+        if (r.waiting) printf("%d changes waiting for rekordbox to close\n", r.waiting);
+        if (!r.waiting || !wait || o.preview) return r.ask_deletes ? 2 : 0;
+        fflush(stdout);
+        wait_for_exit(rekordbox_exe, nullptr);
+    }
+}
+static int undo_sync(const fs::path& data, const fs::path& snapshot, const fs::path& db) {
+    require_copy(data / "x");
+    require_copy(db);
+    auto r = Engine(data, db).restore(snapshot);
     printf("files restored exactly %d, cue tags only %d, already as before %d, rekordbox %s\n", r.files, r.cues_only, r.unchanged, r.database ? "restored" : "unchanged");
     for (auto& p : r.problems) printf("problem: %s\n", p.c_str());
     return r.problems.empty() ? 0 : 1;
@@ -308,6 +353,16 @@ int wmain(int argc, wchar_t** argv) {
         int n = argc - real;
         if (cmd == L"apply" && n == 5) return apply(argv[2], argv[3], argv[4], real);
         if (cmd == L"restore" && n == 4) return restore(argv[2], argv[3], real);
+        if (cmd == L"sync" && argc >= 5) return sync(argc, argv);
+        if (cmd == L"undo" && argc == 5) return undo_sync(argv[2], argv[3], argv[4]);
+        // For tests on copies: points a database copy at copied music.
+        if (cmd == L"rb-relocate" && argc == 5) {
+            require_copy(argv[2]);
+            Db d = Db::open_rekordbox(argv[2], true);
+            d.exec("UPDATE djmdContent SET FolderPath=? WHERE FolderPath=?", {u8(argv[4]), u8(argv[3])});
+            printf("%lld\n", d.changes());
+            return 0;
+        }
         if (cmd == L"rb-schema" && argc == 3) return rb_schema(argv[2]);
         if (cmd == L"rb-cues" && argc == 3) return rb_cues(argv[2]);
         if (cmd == L"rb-query" && argc == 4) return rb_query(argv[2], u8(argv[3]));
@@ -319,6 +374,8 @@ int wmain(int argc, wchar_t** argv) {
     }
     fprintf(stderr, "usage:\n  djsync-cli tags <file>...\n  djsync-cli survey <folder>\n  djsync-cli dry-run <folder>\n  djsync-cli rb-schema <db copy>\n"
                     "  djsync-cli rb-cues <db copy>\n  djsync-cli rb-query <db copy> <sql>\n  djsync-cli rb-diff <before> <after>\n"
-                    "  djsync-cli apply <snapshots> <db copy or -> <edits.tsv> [--real-library]\n  djsync-cli restore <snapshot> <db copy or -> [--real-library]\n");
+                    "  djsync-cli apply <snapshots> <db copy or -> <edits.tsv> [--real-library]\n  djsync-cli restore <snapshot> <db copy or -> [--real-library]\n"
+                    "  djsync-cli sync <data folder> <music folder> <db copy> [--preview] [--primary-rekordbox] [--allow-deletes] [--wait]\n"
+                    "  djsync-cli undo <data folder> <snapshot> <db copy>\n");
     return 2;
 }

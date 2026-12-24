@@ -46,6 +46,7 @@ private:
 // Errors carry text a user can act on.
 struct FileError : std::runtime_error {
     FileError(const std::string& what, unsigned long code) : std::runtime_error(what), code(code) {}
+    bool in_use() const { return code == 32 || code == 33 || code == 1224; } // sharing, lock, mapped
     unsigned long code;
 };
 [[noreturn]] void throw_file_error(const std::string& doing, const std::filesystem::path& p, unsigned long code);
@@ -58,8 +59,17 @@ void replace_file(const std::filesystem::path& target, const std::filesystem::pa
 void put_back(const std::filesystem::path& target, const std::filesystem::path& old);
 void remove_quietly(const std::filesystem::path& p);
 constexpr wchar_t kTempSuffix[] = L".djsync-tmp", kOldSuffix[] = L".djsync-old";
-void copy_file_flushed(const std::filesystem::path& from, const std::filesystem::path& to);
+// `live`: another program may be writing to `from`, and must not be blocked.
+void copy_file_flushed(const std::filesystem::path& from, const std::filesystem::path& to, bool live = false);
 bool process_running(const wchar_t* exe);
+inline const wchar_t* rekordbox_exe = L"rekordbox.exe"; // tests use a stand-in
+inline const wchar_t* serato_exe = L"Serato DJ Pro.exe";
+// Sleeps until no process of this name is left. Returns false if `cancel` (a Win32 event, may be null) was signalled first.
+bool wait_for_exit(const wchar_t* exe, void* cancel);
+
+// Tests set this to stop or fail at a named point in a write.
+inline void (*fault_point)(const char* where) = nullptr;
+inline void step(const char* where) { if (fault_point) fault_point(where); }
 std::string new_uuid();
 uint32_t random_u32();
 std::string utc_now(bool iso);                    // "2026-12-24 04:03:07.545 +00:00", or with a T

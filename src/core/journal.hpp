@@ -22,12 +22,17 @@ public:
     Restored restore(Snapshot& undo) const;
 
     const std::filesystem::path& folder() const { return dir_; }
+    const Db& db() const { return db_; }
 
 private:
     Snapshot(std::filesystem::path dir, Db db) : dir_(std::move(dir)), db_(std::move(db)) {}
     std::filesystem::path dir_;
     Db db_;
 };
+
+// Finishes or undoes whatever an interrupted run left half done, using the snapshots. Returns what needs the user's attention.
+// Every other leftover is a temporary copy made by DJSync.
+std::vector<std::string> recover(const std::filesystem::path& root);
 
 std::vector<std::filesystem::path> list_snapshots(const std::filesystem::path& root); // oldest first
 void prune_snapshots(const std::filesystem::path& root, int keep = kKeepSnapshots);

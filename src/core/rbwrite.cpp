@@ -185,10 +185,11 @@ std::vector<RbResult> apply_to_copy(const fs::path& copy, const std::vector<RbTr
 
 static fs::path beside(const fs::path& db, const wchar_t* suffix) { fs::path p = db; p += suffix; return p; }
 
-void copy_database(const fs::path& db, const fs::path& folder) {
+void copy_database(const fs::path& db, const fs::path& folder, bool live) {
     for (const wchar_t* s : {L"", L"-wal", L"-shm"}) {
         fs::path from = beside(db, s);
-        if (!*s || fs::exists(from)) copy_file_flushed(from, folder / from.filename());
+        if (live && s == std::wstring_view(L"-shm")) continue;
+        if (!*s || fs::exists(from)) copy_file_flushed(from, folder / from.filename(), live);
     }
 }
 
@@ -200,7 +201,7 @@ std::string database_state(const fs::path& db) {
 }
 
 void swap_database(const fs::path& db, const fs::path& copy, const std::string& expected) {
-    if (process_running(L"rekordbox.exe")) throw std::runtime_error("rekordbox is open. Close it, then try again");
+    if (process_running(rekordbox_exe)) throw std::runtime_error("rekordbox is open. Close it, then try again");
     fs::path wal = beside(db, L"-wal");
     if (fs::exists(beside(copy, L"-wal")) && fs::file_size(beside(copy, L"-wal"))) throw std::runtime_error("the rekordbox copy is not finished");
     // A log beside the old database would be replayed over the new one and damage it.
@@ -209,6 +210,7 @@ void swap_database(const fs::path& db, const fs::path& copy, const std::string& 
     remove_quietly(tmp);
     struct Cleanup { const fs::path& t; ~Cleanup() { remove_quietly(t); } } clean{tmp};
     copy_file_flushed(copy, tmp);
+    step("database copied");
     Sha want = hash_file(copy);
     if (hash_file(tmp) != want) throw std::runtime_error("the new rekordbox database did not copy correctly");
     // Nobody else may have the file open.
@@ -216,10 +218,12 @@ void swap_database(const fs::path& db, const fs::path& copy, const std::string& 
     if (h == INVALID_HANDLE_VALUE) throw_file_error("replace", db, GetLastError());
     CloseHandle(h);
     if (database_state(db) != expected) throw std::runtime_error("the rekordbox database changed during the sync. Nothing was written; try again");
-    if (process_running(L"rekordbox.exe")) throw std::runtime_error("rekordbox was just opened. Close it, then try again");
+    if (process_running(rekordbox_exe)) throw std::runtime_error("rekordbox was just opened. Close it, then try again");
     remove_quietly(beside(db, L"-shm"));
     remove_quietly(wal);
+    step("database ready");
     replace_file(db, tmp, old);
+    step("database replaced");
     bool good = false;
     try { good = hash_file(db) == want; } catch (...) {}
     if (!good) {

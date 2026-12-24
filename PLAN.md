@@ -23,7 +23,7 @@ src/core/       no UI, no Win32 windows; everything here is testable from the co
   tagwrite      byte-exact tag changes, verified before and after the swap
   library       LibraryProvider interface: SeratoProvider, RekordboxProvider
   sync          three-way comparison; pure function from three states to a list of changes
-  store         DJSync's own database: agreed cues, history, queue, settings
+  engine        runs a sync; owns DJSync's own database: agreed cues, conflicts, history
   journal       snapshots, restore, crash recovery
 src/cli/        djsync-cli: dumps, comparisons, database diff
 src/app/        Phase 3 on: window, D3D11, tray, screens
@@ -82,6 +82,17 @@ Providers, tag writer, database writer, snapshots, restore, audio payload hash c
 ### Phase 2: sync engine
 Three-way comparison, conflicts, deletion guard, queue for a running rekordbox, crash recovery, including a test that kills the process mid-write.
 
+How it behaves:
+
+- Each side's own numbers are stored per pad after both programs were read back, so rounding is never seen as an edit.
+- There is no stored queue. Changes for rekordbox are worked out again on every sync until they are written, so nothing can go stale.
+- Missing Serato tags, or a track that was removed from rekordbox and added again, never count as deleted cues.
+- If Serato is open and saves old cues over a sync, the cues are written once more. If they disappear again, that is taken as the user's choice.
+- After a restore, a deletion that was undone is not repeated.
+- Loops, and copying memory cues to free Serato pads, come in Phase 5: both need the same stored links.
+
+Measured on 5,000 small synthetic tracks: 0.6 s when nothing changed, 29 s for a first sync that writes 20,000 cues to rekordbox.
+
 ### Phase 3: UI and animation
 Theme and animation system, then one finished screen (Library detail), then the rest.
 
@@ -99,4 +110,4 @@ Loops, final visual pass, clean Windows 10 and 11 runs, README, Actions workflow
 | rekordbox may store in-file offsets for all MP3s and for FLAC, not only VBR MP3s | Check real rows; writing to a type stays off until its offsets are proven |
 | rekordbox 6 collections may have no `contentCue` table | Detect by schema and handle each layout separately |
 | Cloud Library Sync could conflict with a swapped database | Refuse to write if `cloudAgentRegistry` has rows. It is empty with cloud sync off; not tested with it on |
-| Serato may save its own tags over ours when a track is loaded | Test in Phase 1; check after each sync that our write survived |
+| Serato may save its own tags over ours when a track is loaded | Covered by a simulated test; not yet seen with Serato itself |

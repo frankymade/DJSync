@@ -44,6 +44,9 @@ std::optional<FileChange> write_tags(const std::filesystem::path& file, const se
 // Undoes a change exactly. The file must still be what that change left behind.
 FileChange undo_change(const FileChange& change, const BeforeWrite& before);
 
+// How much later rekordbox counts the same moment. Throws for the kinds of M4A that have not been measured.
+int m4a_offset_ms(const std::filesystem::path& file);
+
 serato::MarkerTags marker_tags(const SeratoTags& t);
 
 } // namespace djsync

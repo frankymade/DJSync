@@ -1,0 +1,475 @@
+#include "core/engine.hpp"
+#include <windows.h>
+#include <algorithm>
+#include <map>
+#include <set>
+
+namespace djsync {
+namespace fs = std::filesystem;
+
+namespace {
+
+using Slots = std::array<MaybeCue, serato::kSlots>;
+using Text = std::optional<std::string>;
+
+fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+// "ms,rgb,loop,name"
+Text pack(const MaybeCue& c) {
+    if (!c) return {};
+    return std::to_string(c->ms) + "," + std::to_string(c->rgb) + "," + (c->has_loop ? "1," : "0,") + c->name;
+}
+MaybeCue unpack(const Text& t, int slot) {
+    if (!t) return {};
+    size_t a = t->find(','), b = t->find(',', a + 1), c = t->find(',', b + 1);
+    if (c == t->npos) throw std::runtime_error("DJSync's own database is damaged");
+    return HotCue{slot, std::stoi(*t), uint32_t(std::stoul(t->substr(a + 1))), t->substr(c + 1), (*t)[b + 1] == '1'};
+}
+// Every pad of one track, for the file cache: length-prefixed, since a name may hold anything.
+std::string pack_all(const std::vector<HotCue>& v) {
+    std::string s;
+    for (auto& c : v) { std::string x = std::to_string(c.slot) + ":" + *pack(c); s += std::to_string(x.size()) + ":" + x; }
+    return s;
+}
+std::vector<HotCue> unpack_all(const std::string& s) {
+    std::vector<HotCue> v;
+    for (size_t at = 0; at < s.size();) {
+        size_t c = s.find(':', at), n = std::stoul(s.substr(at, c - at));
+        std::string x = s.substr(c + 1, n);
+        size_t d = x.find(':');
+        v.push_back(*unpack(x.substr(d + 1), std::stoi(x)));
+        at = c + 1 + n;
+    }
+    return v;
+}
+std::string num(int64_t v) { return std::to_string(v); }
+
+struct Stamp {
+    uint64_t size = 0;
+    int64_t time = 0;
+    bool operator==(const Stamp&) const = default;
+};
+Stamp stamp(const fs::directory_entry& e) { return {e.file_size(), e.last_write_time().time_since_epoch().count()}; }
+
+struct Track {
+    fs::path file;
+    std::string key;
+    Stamp at;
+    LibTrack serato, rekordbox;
+    Slots s, r;
+    std::array<std::optional<Agreed>, serato::kSlots> agreed;
+    std::array<SlotPlan, serato::kSlots> plan;
+    std::array<bool, serato::kSlots> by_choice{}, put_back{};
+    bool usable = false, wrote_serato = false, wrote_rekordbox = false;
+
+    bool write_s(int i) const { return usable && !plan[i].blocked && plan[i].want.serato != s[i]; }
+    bool write_r(int i) const { return usable && !plan[i].blocked && plan[i].want.rekordbox != r[i]; }
+};
+
+Slots slots_of(const std::vector<HotCue>& v) {
+    Slots s;
+    for (auto& c : v) if (c.slot >= 0 && c.slot < serato::kSlots) s[size_t(c.slot)] = c;
+    return s;
+}
+
+std::vector<Track> list_music(const fs::path& folder) {
+    std::error_code e;
+    if (!fs::is_directory(long_path(folder), e)) throw std::runtime_error("the folder " + utf8(folder) + " is not there. If it is on an external drive, plug it in");
+    std::vector<Track> out;
+    std::vector<fs::path> temps;
+    try {
+    for (auto it = fs::recursive_directory_iterator(long_path(folder), fs::directory_options::skip_permission_denied); it != fs::recursive_directory_iterator(); ++it) {
+        if (!it->is_regular_file(e)) continue;
+        std::wstring p = it->path().wstring(), x = it->path().extension().wstring();
+        for (wchar_t& c : x) c = wchar_t(towlower(c));
+        if (x == kTempSuffix) { temps.push_back(it->path()); continue; }
+        if (x != L".mp3" && x != L".wav" && x != L".aif" && x != L".aiff" && x != L".flac" && x != L".m4a" && x != L".ogg") continue;
+        if (it->path().filename().wstring().rfind(L"._", 0) == 0) continue; // macOS side files
+        p = p.rfind(L"\\\\?\\UNC\\", 0) == 0 ? L"\\\\" + p.substr(8) : p.substr(4);
+        Track t;
+        t.file = p;
+        t.key = path_key(p);
+        t.at = stamp(*it);
+        out.push_back(std::move(t));
+    }
+    } catch (const fs::filesystem_error&) { throw std::runtime_error("the folder " + utf8(folder) + " could not be read to the end. Nothing was changed. Check the drive and try again"); }
+    // An interrupted write leaves its unfinished copy. It is worthless as long as the original is there.
+    for (auto& t : temps) if (fs::exists(fs::path(t).replace_extension(), e)) remove_quietly(t);
+    std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.key < b.key; });
+    return out;
+}
+
+struct Transaction {
+    const Db& d;
+    bool done = false;
+    explicit Transaction(const Db& db) : d(db) { d.exec("BEGIN IMMEDIATE"); }
+    void commit() { d.exec("COMMIT"); done = true; }
+    ~Transaction() { if (!done) try { d.exec("ROLLBACK"); } catch (...) {} }
+};
+
+} // namespace
+
+Engine::Engine(fs::path data, fs::path rb) : data_(std::move(data)), rb_(std::move(rb)), lock_(INVALID_HANDLE_VALUE), db_([&] {
+    fs::create_directories(data_);
+    lock_ = CreateFileW(long_path(data_ / "lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (lock_ == INVALID_HANDLE_VALUE) {
+        if (GetLastError() == ERROR_SHARING_VIOLATION) throw std::runtime_error("DJSync is already running");
+        throw_file_error("open", data_, GetLastError());
+    }
+    try {
+        return Db::open_own(data_ / "djsync.db");
+    } catch (...) { CloseHandle(lock_); throw; }
+}()) {
+    try {
+        std::string v = *db_.query("PRAGMA user_version")[0][0];
+        if (v != "0" && v != "1") throw std::runtime_error("this data was saved by a newer version of DJSync");
+        if (v == "0") {
+            Transaction x(db_);
+            db_.exec("CREATE TABLE files (key TEXT PRIMARY KEY, size INTEGER, time INTEGER, tags INTEGER, offset INTEGER, cues TEXT) WITHOUT ROWID");
+            db_.exec("CREATE TABLE tracks (key TEXT PRIMARY KEY, content_id TEXT) WITHOUT ROWID");
+            db_.exec("CREATE TABLE agreed (key TEXT, slot INTEGER, serato TEXT, rekordbox TEXT, PRIMARY KEY (key, slot)) WITHOUT ROWID");
+            // Written while Serato was open: `old` coming back means Serato saved over it, not that the user undid it.
+            db_.exec("CREATE TABLE watched (key TEXT, slot INTEGER, old TEXT, new TEXT, again INTEGER, PRIMARY KEY (key, slot)) WITHOUT ROWID");
+            db_.exec("CREATE TABLE conflicts (id INTEGER PRIMARY KEY, time TEXT, path TEXT, key TEXT, slot INTEGER, serato TEXT, rekordbox TEXT, winner INTEGER, offset INTEGER)");
+            // The user's choice for a pad, until both programs have it.
+            db_.exec("CREATE TABLE chosen (key TEXT, slot INTEGER, serato TEXT, rekordbox TEXT, seen_serato TEXT, seen_rekordbox TEXT, PRIMARY KEY (key, slot)) WITHOUT ROWID");
+            db_.exec("CREATE TABLE history (id INTEGER PRIMARY KEY, time TEXT, folder TEXT, snapshot TEXT, to_serato INTEGER, to_rekordbox INTEGER, conflicts INTEGER, problems INTEGER)");
+            db_.exec("PRAGMA user_version=1");
+            x.commit();
+        }
+        std::error_code e;
+        fs::remove_all(data_ / "scratch", e);
+        repairs_ = recover(data_ / "snapshots");
+    } catch (...) { CloseHandle(lock_); throw; }
+}
+Engine::~Engine() { CloseHandle(lock_); }
+
+SyncReport Engine::sync(const fs::path& folder, const SyncOptions& o) {
+    SyncReport rep;
+    auto stop = [&] { return rep.cancelled = rep.cancelled || (o.cancel && *o.cancel); };
+    auto tell = [&](const char* stage, size_t done, size_t total) { if (o.progress) o.progress({stage, done, total}); };
+
+    // 1. Read both sides. Only files whose size or time changed are opened.
+    tell("Looking for music", 0, 0);
+    std::vector<Track> tracks = list_music(folder);
+    rep.tracks = tracks.size();
+    SeratoProvider serato;
+    RekordboxProvider rekordbox(rb_, data_ / "scratch");
+    rep.serato_open = process_running(serato_exe);
+
+    std::map<std::string, Db::Row> cache;
+    for (auto& r : db_.query("SELECT key, size, time, tags, offset, cues FROM files")) cache[*r[0]] = r;
+    std::vector<Track*> opened;
+    for (size_t i = 0; i < tracks.size(); i++) {
+        if (stop()) return rep;
+        Track& t = tracks[i];
+        auto it = cache.find(t.key);
+        if (it != cache.end() && it->second[1] == num(int64_t(t.at.size)) && it->second[2] == num(t.at.time)) {
+            auto& r = it->second;
+            t.serato = {t.file, unpack_all(*r[5]), {}, {}, r[3] == "1", std::stoi(*r[4])};
+        } else {
+            t.serato = serato.read({t.file})[0];
+            rep.read++;
+            opened.push_back(&t);
+        }
+        tell("Reading Serato cues", i + 1, tracks.size());
+    }
+    auto remember = [&](const std::vector<Track*>& v) {
+        for (Track* t : v) {
+            if (!t->serato.problem.empty()) continue; // look again next time
+            db_.exec("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?)", {t->key, num(int64_t(t->at.size)), num(t->at.time), num(t->serato.has_tags), num(t->serato.offset), pack_all(t->serato.cues)});
+        }
+    };
+    if (!opened.empty()) { Transaction x(db_); remember(opened); x.commit(); }
+
+    tell("Reading rekordbox cues", 0, 0);
+    std::vector<fs::path> files;
+    for (auto& t : tracks) files.push_back(t.file);
+    std::vector<LibTrack> in_rb;
+    try {
+        if (rb_.empty() || !fs::exists(rb_)) throw std::runtime_error("the rekordbox library was not found");
+        in_rb = rekordbox.read(files);
+    } catch (const std::exception& e) { rep.rekordbox_problem = e.what(); return rep; }
+    rep.rekordbox_problem = rekordbox.read_only();
+    const bool can_write_rb = rep.rekordbox_problem.empty();
+
+    // 2. Decide.
+    std::map<std::string, std::array<std::optional<Agreed>, serato::kSlots>> agreed;
+    for (auto& r : db_.query("SELECT key, slot, serato, rekordbox FROM agreed")) { int i = std::stoi(*r[1]); agreed[*r[0]][size_t(i)] = Agreed{unpack(r[2], i), unpack(r[3], i)}; }
+    std::map<std::string, std::string> ids;
+    for (auto& r : db_.query("SELECT key, content_id FROM tracks")) ids[*r[0]] = *r[1];
+    std::map<std::pair<std::string, int>, Db::Row> watched, chosen;
+    for (auto& r : db_.query("SELECT key, slot, old, new, again FROM watched")) watched[{*r[0], std::stoi(*r[1])}] = r;
+    for (auto& r : db_.query("SELECT key, slot, serato, rekordbox, seen_serato, seen_rekordbox FROM chosen")) chosen[{*r[0], std::stoi(*r[1])}] = r;
+    std::vector<std::pair<std::string, int>> unwatch, unchoose;
+
+    for (size_t n = 0; n < tracks.size(); n++) {
+        Track& t = tracks[n];
+        t.rekordbox = std::move(in_rb[n]);
+        if (!t.serato.problem.empty()) { rep.problems.push_back({t.file, t.serato.problem}); continue; }
+        if (!t.rekordbox.problem.empty()) { (t.rekordbox.problem == kNotInCollection ? rep.not_in_rekordbox : rep.problems).push_back({t.file, t.rekordbox.problem}); continue; }
+        if (auto it = agreed.find(t.key); it != agreed.end()) {
+            // Removed from rekordbox and added again: a new, empty entry, not a track whose cues were deleted.
+            if (ids[t.key] == t.rekordbox.id) t.agreed = it->second;
+            if (!t.serato.has_tags) { rep.problems.push_back({t.file, "its Serato tags are gone, so its cues were left alone. If you replaced the file, choose Start fresh for this track"}); continue; }
+        }
+        t.usable = true;
+        t.s = slots_of(t.serato.cues);
+        t.r = slots_of(t.rekordbox.cues);
+        for (auto& c : t.rekordbox.cues) if (c.slot >= serato::kSlots) { rep.notes.push_back({t.file, "rekordbox has hot cues past pad H, which Serato does not have"}); break; }
+        for (int i = 0; i < serato::kSlots; i++) {
+            MaybeCue s = t.s[i];
+            if (auto w = watched.find({t.key, i}); w != watched.end()) {
+                auto& r = w->second;
+                if (pack(s) == r[2] && r[4] == "0") { s = unpack(r[3], i); t.put_back[i] = true; }
+                else if (pack(s) != r[3] || !rep.serato_open) unwatch.push_back(w->first);
+            }
+            t.plan[i] = plan_slot(s, t.r[i], t.agreed[i], t.serato.offset, o.primary);
+            if (auto c = chosen.find({t.key, i}); c != chosen.end()) {
+                auto& r = c->second;
+                bool known = (pack(s) == r[2] || pack(s) == r[4]) && (pack(t.r[i]) == r[3] || pack(t.r[i]) == r[5]);
+                if (known && !t.plan[i].blocked) { t.plan[i] = {{unpack(r[2], i), unpack(r[3], i)}, false, false}; t.by_choice[i] = true; }
+                else unchoose.push_back(c->first);
+            }
+            if (t.plan[i].blocked) {
+                if (!same_cue(s, t.r[i], t.serato.offset)) rep.notes.push_back({t.file, "pad " + num(i + 1) + " is a loop, which is not synced yet"});
+                continue;
+            }
+        }
+    }
+
+    const bool rb_open = process_running(rekordbox_exe);
+    const bool rb_now = can_write_rb && !rb_open;
+    for (auto& t : tracks) {
+        bool loses = false, waits = false;
+        for (int i = 0; i < serato::kSlots; i++) {
+            bool ws = t.write_s(i), wr = t.write_r(i) && can_write_rb;
+            rep.to_serato += ws;
+            rep.to_rekordbox += wr;
+            if (wr && rb_open) { rep.waiting++; waits = true; }
+            if (!t.by_choice[i] && !t.put_back[i]) loses |= (ws && !t.plan[i].want.serato) || (wr && !t.plan[i].want.rekordbox);
+            rep.conflicts += t.usable && t.plan[i].conflict;
+        }
+        rep.waiting_tracks += waits;
+        rep.deletes += loses;
+    }
+    rep.ask_deletes = rep.deletes > kAskBeforeDeleting && !o.allow_deletes;
+    if (o.preview || rep.ask_deletes || stop()) return rep;
+    rep.to_serato = rep.to_rekordbox = rep.conflicts = 0;
+
+    // 3. Write. The backup is only made when there is something to write.
+    std::optional<Snapshot> snap;
+    auto backup = [&]() -> Snapshot& {
+        if (snap) return *snap;
+        snap = Snapshot::create(data_ / "snapshots");
+        snap->db().exec("CREATE TABLE agreed (path TEXT, slot INTEGER, serato TEXT, rekordbox TEXT)");
+        Transaction x(snap->db());
+        for (auto& t : tracks)
+            for (int i = 0; i < serato::kSlots; i++) {
+                if (!t.write_s(i) && !(t.write_r(i) && rb_now)) continue;
+                // After a restore, a deletion that was undone must not be repeated, so such a pad starts fresh.
+                bool keep = t.agreed[i] && t.plan[i].want.serato && t.plan[i].want.rekordbox;
+                snap->db().exec("INSERT INTO agreed VALUES (?,?,?,?)", {utf8(t.file), num(i), keep ? pack(t.agreed[i]->serato) : Text{}, keep ? pack(t.agreed[i]->rekordbox) : Text{}});
+            }
+        x.commit();
+        return *snap;
+    };
+
+    std::vector<Track*> to_write, busy;
+    for (auto& t : tracks) for (int i = 0; i < serato::kSlots; i++) if (t.write_s(i)) { to_write.push_back(&t); break; }
+    auto write_one = [&](Track& t) {
+        LibEdit e{t.file, {}};
+        for (int i = 0; i < serato::kSlots; i++) if (t.write_s(i)) e.edits.push_back({i, t.plan[i].want.serato});
+        std::error_code x;
+        fs::directory_entry now(long_path(t.file), x);
+        if (x || !now.exists(x)) return LibResult{t.file, false, "the file or its drive is missing", false};
+        if (!(stamp(now) == t.at)) return LibResult{t.file, false, "it changed during the sync. Sync again", false};
+        Snapshot& b = backup();
+        if (rep.serato_open)
+            for (auto& c : e.edits)
+                db_.exec("INSERT OR REPLACE INTO watched VALUES (?,?,?,?,?)", {t.key, num(c.slot), pack(t.s[c.slot]), pack(c.to), num(t.put_back[c.slot])});
+        return serato.write(b, {e})[0];
+    };
+    size_t done = 0;
+    auto run = [&](const std::vector<Track*>& v, bool last) {
+        for (Track* t : v) {
+            if (stop()) return;
+            LibResult r;
+            try { r = write_one(*t); } catch (const std::exception& e) { r.error = e.what(); }
+            if (r.in_use && !last) { busy.push_back(t); continue; }
+            if (!r.error.empty()) rep.problems.push_back({t->file, r.error});
+            t->wrote_serato = r.changed;
+            tell("Writing Serato cues", ++done, to_write.size());
+        }
+    };
+    run(to_write, false);
+    for (int tries = 3; tries && !busy.empty() && !stop(); tries--) { Sleep(300); auto v = std::move(busy); busy.clear(); run(v, tries == 1); }
+
+    step("between the two programs");
+    if (rb_now && !stop()) {
+        std::vector<LibEdit> edits;
+        std::vector<Track*> owner;
+        for (auto& t : tracks) {
+            LibEdit e{t.file, {}};
+            for (int i = 0; i < serato::kSlots; i++) if (t.write_r(i)) e.edits.push_back({i, t.plan[i].want.rekordbox});
+            if (!e.edits.empty()) { edits.push_back(e); owner.push_back(&t); }
+        }
+        if (!edits.empty()) {
+            tell("Writing rekordbox cues", 0, edits.size());
+            try {
+                auto res = rekordbox.write(backup(), edits);
+                for (size_t i = 0; i < res.size(); i++) {
+                    owner[i]->wrote_rekordbox = res[i].changed;
+                    if (!res[i].error.empty()) rep.problems.push_back({owner[i]->file, res[i].error});
+                }
+            } catch (const std::exception& e) { rep.rekordbox_problem = e.what(); }
+            tell("Writing rekordbox cues", edits.size(), edits.size());
+        }
+    }
+    step("before remembering");
+
+    // 4. Read back what was written, and remember only what both programs really hold.
+    tell("Checking", 0, 0);
+    std::vector<Track*> again, rb_again;
+    std::vector<fs::path> rb_files;
+    for (auto& t : tracks) {
+        if (t.wrote_serato) {
+            std::error_code x;
+            fs::directory_entry now(long_path(t.file), x);
+            if (!x && now.exists(x)) t.at = stamp(now);
+            t.serato = serato.read({t.file})[0];
+            if (!t.serato.problem.empty()) { t.usable = false; rep.problems.push_back({t.file, t.serato.problem}); }
+            again.push_back(&t);
+        }
+        if (t.wrote_rekordbox) { rb_again.push_back(&t); rb_files.push_back(t.file); }
+    }
+    if (!rb_again.empty()) {
+        try {
+            auto now = rekordbox.read(rb_files);
+            for (size_t i = 0; i < now.size(); i++) rb_again[i]->rekordbox = now[i];
+        } catch (const std::exception& e) {
+            rep.rekordbox_problem = e.what();
+            for (Track* t : rb_again) t->usable = false;
+        }
+    }
+
+    std::vector<std::pair<std::string, Db::Args>> sql;
+    const std::string now = utc_now(false);
+    for (auto& t : tracks) {
+        if (!t.usable) continue;
+        Slots s = t.wrote_serato ? slots_of(t.serato.cues) : t.s, r = t.wrote_rekordbox ? slots_of(t.rekordbox.cues) : t.r;
+        bool any = false;
+        for (int i = 0; i < serato::kSlots; i++) {
+            auto& p = t.plan[i];
+            if (p.blocked) continue;
+            if (t.wrote_serato && t.write_s(i) && s[i] == p.want.serato) { rep.to_serato++; rep.put_back += t.put_back[i]; }
+            if (t.wrote_rekordbox && t.write_r(i) && r[i] == p.want.rekordbox) rep.to_rekordbox++;
+            if (s[i] != p.want.serato || r[i] != p.want.rekordbox) { any |= t.agreed[i].has_value(); continue; } // not done yet: the next sync plans it again
+            if (p.conflict) {
+                rep.conflicts++;
+                sql.push_back({"INSERT INTO conflicts (time, path, key, slot, serato, rekordbox, winner, offset) VALUES (?,?,?,?,?,?,?,?)",
+                               {now, utf8(t.file), t.key, num(i), pack(t.s[i]), pack(t.r[i]), num(int(o.primary)), num(t.serato.offset)}});
+            }
+            if (t.by_choice[i]) unchoose.push_back({t.key, i});
+            std::optional<Agreed> a;
+            if (s[i] || r[i]) a = Agreed{s[i], r[i]};
+            any |= a.has_value();
+            bool stale = ids.count(t.key) && ids[t.key] != t.rekordbox.id;
+            if (a == t.agreed[i] && !stale) continue;
+            if (a) sql.push_back({"INSERT OR REPLACE INTO agreed VALUES (?,?,?,?)", {t.key, num(i), pack(a->serato), pack(a->rekordbox)}});
+            else sql.push_back({"DELETE FROM agreed WHERE key=? AND slot=?", {t.key, num(i)}});
+        }
+        if (any && (!ids.count(t.key) || ids[t.key] != t.rekordbox.id)) {
+            // Pads that are not settled must not keep an agreement made with the old rekordbox entry.
+            if (ids.count(t.key)) sql.insert(sql.begin(), {"DELETE FROM agreed WHERE key=?", {t.key}});
+            sql.push_back({"INSERT OR REPLACE INTO tracks VALUES (?,?)", {t.key, t.rekordbox.id}});
+        }
+    }
+    for (auto& [k, i] : unwatch) sql.push_back({"DELETE FROM watched WHERE key=? AND slot=?", {k, num(i)}});
+    for (auto& [k, i] : unchoose) sql.push_back({"DELETE FROM chosen WHERE key=? AND slot=?", {k, num(i)}});
+    if (snap) {
+        rep.snapshot = snap->folder();
+        sql.push_back({"INSERT INTO history (time, folder, snapshot, to_serato, to_rekordbox, conflicts, problems) VALUES (?,?,?,?,?,?,?)",
+                       {now, utf8(folder), utf8(rep.snapshot), num(rep.to_serato), num(rep.to_rekordbox), num(rep.conflicts), num(int64_t(rep.problems.size()))}});
+    }
+    if (!sql.empty() || !again.empty()) {
+        Transaction x(db_);
+        remember(again);
+        for (auto& [q, a] : sql) db_.exec(q, a);
+        x.commit();
+    }
+    snap.reset();
+    if (!rep.snapshot.empty()) prune_snapshots(data_ / "snapshots");
+    return rep;
+}
+
+Snapshot::Restored Engine::restore(const fs::path& folder) {
+    Snapshot from = Snapshot::open(folder);
+    if (!from.db().query("SELECT 1 FROM rekordbox").empty() && process_running(rekordbox_exe)) throw std::runtime_error("rekordbox is open. Close it, then try again");
+    std::vector<Db::Row> pads;
+    if (!from.db().columns("agreed").empty()) pads = from.db().query("SELECT path, slot, serato, rekordbox FROM agreed");
+    Snapshot undo = Snapshot::create(data_ / "snapshots");
+    undo.db().exec("CREATE TABLE agreed (path TEXT, slot INTEGER, serato TEXT, rekordbox TEXT)");
+    {
+        Transaction x(undo.db());
+        for (auto& p : pads) {
+            auto a = db_.query("SELECT serato, rekordbox FROM agreed WHERE key=? AND slot=?", {path_key(from_utf8(*p[0])), p[1]});
+            undo.db().exec("INSERT INTO agreed VALUES (?,?,?,?)", {p[0], p[1], a.empty() ? Text{} : a[0][0], a.empty() ? Text{} : a[0][1]});
+        }
+        x.commit();
+    }
+    // Forget first. If this is interrupted, the next sync combines cues instead of deleting any.
+    {
+        Transaction x(db_);
+        for (auto& p : pads)
+            for (const char* t : {"agreed", "watched", "chosen"}) db_.exec(std::string("DELETE FROM ") + t + " WHERE key=? AND slot=?", {path_key(from_utf8(*p[0])), p[1]});
+        x.commit();
+    }
+    auto r = from.restore(undo);
+    if (r.problems.empty()) {
+        Transaction x(db_);
+        for (auto& p : pads) if (p[2] && p[3]) db_.exec("INSERT OR REPLACE INTO agreed VALUES (?,?,?,?)", {path_key(from_utf8(*p[0])), p[1], p[2], p[3]});
+        x.commit();
+    }
+    return r;
+}
+
+std::vector<Conflict> Engine::conflicts() const {
+    std::vector<Conflict> v;
+    for (auto& r : db_.query("SELECT id, time, path, slot, serato, rekordbox, winner FROM conflicts ORDER BY id DESC")) {
+        int i = std::stoi(*r[3]);
+        v.push_back({std::stoll(*r[0]), *r[1], from_utf8(*r[2]), i, unpack(r[4], i), unpack(r[5], i), Side(std::stoi(*r[6]))});
+    }
+    return v;
+}
+
+void Engine::switch_conflict(int64_t id) {
+    auto q = db_.query("SELECT key, slot, serato, rekordbox, winner, offset FROM conflicts WHERE id=?", {num(id)});
+    if (q.empty()) throw std::runtime_error("that conflict is no longer listed");
+    auto& r = q[0];
+    const int slot = std::stoi(*r[1]), offset = std::stoi(*r[5]);
+    const Side now = Side(std::stoi(*r[4])) == Side::serato ? Side::rekordbox : Side::serato;
+    MaybeCue s = unpack(r[2], slot), k = unpack(r[3], slot);
+    if (now == Side::rekordbox) s = k ? MaybeCue(to_serato(*k, s, offset)) : std::nullopt;
+    else k = s ? MaybeCue(to_rekordbox(*s, k, offset)) : std::nullopt;
+    auto a = db_.query("SELECT serato, rekordbox FROM agreed WHERE key=? AND slot=?", {r[0], r[1]});
+    Transaction x(db_);
+    db_.exec("INSERT OR REPLACE INTO chosen VALUES (?,?,?,?,?,?)", {r[0], r[1], pack(s), pack(k), a.empty() ? Text{} : a[0][0], a.empty() ? Text{} : a[0][1]});
+    db_.exec("UPDATE conflicts SET winner=? WHERE id=?", {num(int(now)), num(id)});
+    x.commit();
+}
+
+std::vector<HistoryItem> Engine::history() const {
+    std::vector<HistoryItem> v;
+    for (auto& r : db_.query("SELECT time, folder, snapshot, to_serato, to_rekordbox, conflicts, problems FROM history ORDER BY id DESC"))
+        v.push_back({*r[0], from_utf8(*r[1]), from_utf8(*r[2]), std::stoi(*r[3]), std::stoi(*r[4]), std::stoi(*r[5]), std::stoi(*r[6])});
+    return v;
+}
+
+void Engine::forget(const fs::path& file) {
+    Transaction x(db_);
+    for (const char* t : {"agreed", "watched", "chosen", "tracks"}) db_.exec(std::string("DELETE FROM ") + t + " WHERE key=?", {path_key(file)});
+    x.commit();
+}
+
+} // namespace djsync

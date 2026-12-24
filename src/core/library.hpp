@@ -8,6 +8,9 @@ struct LibTrack {
     std::filesystem::path file;
     std::vector<serato::HotCue> cues;
     std::string problem;              // why this track cannot be synced, in plain words; empty if it can
+    std::string id;                   // the program's own ID for the track, if it has one
+    bool has_tags = true;             // Serato: false when the file holds no cue tags at all
+    int offset = 0;                   // Serato: how many ms later rekordbox counts the same moment
 };
 struct LibEdit {
     std::filesystem::path file;
@@ -17,6 +20,7 @@ struct LibResult {
     std::filesystem::path file;
     bool changed = false;
     std::string error;
+    bool in_use = false;              // another program has the file open; worth another try
 };
 
 class LibraryProvider {
@@ -44,12 +48,17 @@ public:
     std::vector<LibResult> write(Snapshot& snapshot, const std::vector<LibEdit>& edits) override;
     // The library rekordbox itself is set to use, or empty if it is not installed.
     static std::filesystem::path find_database();
+    // After read(): why this database may only be read, or empty.
+    const std::string& read_only() const { return read_only_; }
 
 private:
-    std::vector<RbTrack> tracks() const;
+    std::vector<RbTrack> tracks();
     std::filesystem::path db_, scratch_;
+    std::string read_only_, state_;
 };
 
+inline const std::string kNotInCollection = "not in the rekordbox collection";
+std::string quick_state(const std::filesystem::path& db);    // sizes and times of the database and its log
 std::string path_key(const std::filesystem::path& p);       // equal for two spellings of one Windows path
 uint32_t rekordbox_rgb(std::optional<int> color_table);     // no color of its own: rekordbox's default green
 int nearest_rekordbox_color(uint32_t rgb);

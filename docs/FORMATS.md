@@ -94,7 +94,7 @@ Some M4A files also carry `primingoffset`, a base64 big-endian integer. Values s
 - A new, uncolored hot cue has `Color` -1. `ColorTableIndex`, `ActiveLoop`, `Comment`, `BeatLoopSize` and `CueMicrosec` are NULL.
 - `usn` and `rb_local_usn` are NULL on the cue row itself.
 - **Confirmed.** `Kind` 4 is skipped: C is 3 and D is 5. E to H as 6 to 9 follows the published list but was not tested here.
-- **Confirmed.** `InMpegFrame` and `InMpegAbs` are 0 for a cue added to CBR and VBR MP3s, and `InPointSeekInfo` is NULL. **Differs:** the published notes expects in-file offsets for VBR MP3.
+- **Confirmed.** `InMpegFrame` and `InMpegAbs` are 0 for a cue added to CBR and VBR MP3s, and `InPointSeekInfo` is NULL. **Differs:** the published notes expect in-file offsets for VBR MP3.
 - WAV, AIFF, M4A and MP3 cues have NULL `InPointSeekInfo`. Only FLAC cues carry seek info.
 - The analysis files (`ANLZ0000.DAT` and `.EXT`) hold no cues: their cue lists stay empty. The database is the only place to write.
 
@@ -114,7 +114,7 @@ Every edit also rewrites the track's `contentCue.Cues`, and updates `rb_local_us
 
 ### FLAC cues need a file offset
 
-**Differs.** The published notes mentions in-file offsets only for VBR and ABR MP3s. FLAC cues have them too, in `InPointSeekInfo`:
+**Differs.** The published notes mention in-file offsets only for VBR and ABR MP3s. FLAC cues have them too, in `InPointSeekInfo`:
 
 `4272128,11900257,4096`
 
@@ -163,7 +163,8 @@ Serato beats are extended from the first anchor in `Serato Tempo Map`; those anc
 
 - **MP3, all header types: no offset.** **Differs** from the published 26 ms rule, which compares Traktor with rekordbox. Serato and rekordbox both leave the encoder delay in, and both count the Info/Xing frame as 26 ms of audio. Type A differs by 6 ms, within the rounding and placement error.
 - **WAV, AIFF, FLAC: no offset.**
-- **M4A: offset, not yet safe to apply.** Serato's beat is exactly 2112 samples before the true position; rekordbox is late by the container's own priming (1024 samples here). Serato is therefore 71 ms earlier on this file. The one real M4A has different priming (1600), and its result is unclear because its cues were not on a known point. M4A cue sync stays off until a real-encoder file confirms the rule.
+- **M4A: 71 ms, only for the kind that was measured.** Cues written with this offset were checked on the clicks in both programs. It is used for AAC at 44.1 kHz whose container has one edit that skips 1024 samples. Every other M4A is refused until it is measured.
+- **How that was found.** Serato's beat is exactly 2112 samples before the true position; rekordbox is late by the container's own priming (1024 samples here). Serato is therefore 71 ms earlier on this file. The one real M4A has different priming (1600), and its result is unclear because its cues were not on a known point.
 
 MP3 header types in the real library:
 
@@ -180,11 +181,17 @@ Case C does not occur in this library, so it can be tested only with a synthetic
 
 `local/test-tracks` holds nine generated click tracks, one per format or header type, each with a marker click at exactly 10.000 s, and one copy of a real M4A. Placing a cue on that click in both programs gives the offset for each type directly.
 
+## Checked in the programs
+
+DJSync wrote cues to nine tracks and both programs showed them: positions, names, colors, a rename, a deletion, and rekordbox pads C and H (`Kind` 3 and 9). rekordbox left the rows as written. Serato 5 showed cues it had never seen in files that had no tags. It could not open an AIFF file named `.wav`.
+
+Serato updates a file's modified time when it saves tags, so size and time are enough to notice a change.
+
 ## Still to measure
 
-1. M4A offset on files with other priming values.
+1. M4A offset for files with no edit list, or one that skips another number of samples.
 2. The RGB value of each `ColorTableIndex`, on this machine.
-3. rekordbox pads E to H.
+3. rekordbox pads E to G.
 4. Whether Serato overwrites tags that changed while it was open.
 
 After rekordbox was closed, no `rekordbox` process of any name was left running (checked once).

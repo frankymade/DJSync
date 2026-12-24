@@ -80,8 +80,8 @@ struct RbResult {
 // Works on a private copy. One transaction, then an integrity check. Throws if the whole write must be abandoned.
 std::vector<RbResult> apply_to_copy(const std::filesystem::path& copy, const std::vector<RbTrackEdit>& tracks);
 
-// Copies master.db with its -wal and -shm files.
-void copy_database(const std::filesystem::path& db, const std::filesystem::path& folder);
+// Copies master.db with its -wal and -shm files. `live`: rekordbox may be running; the -shm is left out, since SQLite rebuilds it.
+void copy_database(const std::filesystem::path& db, const std::filesystem::path& folder, bool live = false);
 std::string database_state(const std::filesystem::path& db);  // hash of master.db and its -wal
 // Swaps the finished copy in. Refuses if rekordbox is running, the file is in use, or it changed since `expected`.
 void swap_database(const std::filesystem::path& db, const std::filesystem::path& copy, const std::string& expected);

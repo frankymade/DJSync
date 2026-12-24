@@ -125,8 +125,8 @@ void replace_file(const fs::path& target, const fs::path& with, const fs::path& 
     throw_file_error("replace", target, e);
 }
 
-void copy_file_flushed(const fs::path& from, const fs::path& to) {
-    WinFile in(from, WinFile::Mode::hold), out(to, WinFile::Mode::create);
+void copy_file_flushed(const fs::path& from, const fs::path& to, bool live) {
+    WinFile in(from, live ? WinFile::Mode::read : WinFile::Mode::hold), out(to, WinFile::Mode::create);
     for (uint64_t at = 0, n = in.size(); at < n;) {
         Bytes b = in.read(at, std::min<uint64_t>(n - at, 1 << 20));
         out.write(b);
@@ -144,6 +144,29 @@ bool process_running(const wchar_t* exe) {
     for (BOOL ok = Process32FirstW(s, &e); ok && !found; ok = Process32NextW(s, &e)) found = _wcsicmp(e.szExeFile, exe) == 0;
     CloseHandle(s);
     return found;
+}
+
+bool wait_for_exit(const wchar_t* exe, void* cancel) {
+    for (;;) {
+        HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (s == INVALID_HANDLE_VALUE) throw std::runtime_error("Windows would not list the running programs");
+        PROCESSENTRY32W e{sizeof e};
+        DWORD id = 0;
+        for (BOOL ok = Process32FirstW(s, &e); ok && !id; ok = Process32NextW(s, &e)) if (_wcsicmp(e.szExeFile, exe) == 0) id = e.th32ProcessID;
+        CloseHandle(s);
+        if (!id) return true;
+        HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, id);
+        if (!p) {
+            // Gone already, or not ours to wait on. Only the second case would repeat, so do not spin.
+            if (GetLastError() != ERROR_INVALID_PARAMETER) throw std::runtime_error("Windows does not allow waiting for " + utf8(exe) + ". Sync again after closing it");
+            continue;
+        }
+        HANDLE both[] = {p, cancel};
+        DWORD r = WaitForMultipleObjects(cancel ? 2 : 1, both, FALSE, INFINITE);
+        CloseHandle(p);
+        if (r == WAIT_OBJECT_0 + 1) return false;
+        if (r != WAIT_OBJECT_0) throw std::runtime_error("waiting for " + utf8(exe) + " failed");
+    }
 }
 
 static void random_bytes(uint8_t* p, size_t n) {

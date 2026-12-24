@@ -530,10 +530,10 @@ FileChange commit(const fs::path& p, WinFile& f, FileChange c, const std::vector
     {
         // Left over from an interrupted run. The original was never replaced, so the copy is worthless.
         remove_quietly(tmp);
+        Cleanup clean{tmp}; // before `out`, so the file is closed by the time it is removed
         WinFile out(tmp, WinFile::Mode::create);
-        Cleanup clean{tmp};
         Sha256 h;
-        apply_splices(f, splices, [&](View v) { out.write(v); h.add(v); });
+        apply_splices(f, splices, [&](View v) { out.write(v); h.add(v); step("file half written"); });
         out.flush();
         out.close();
         c.after = h.done();
@@ -544,12 +544,15 @@ FileChange commit(const fs::path& p, WinFile& f, FileChange c, const std::vector
             if (keep && !(fingerprint(q) == *keep)) throw FormatError("something other than the cues would have changed");
         };
         check(tmp);
+        step("file written");
         if (before) before(c);
+        step("file recorded");
         if (f.modified() != modified || f.size() != size) throw std::runtime_error("the file changed while it was being updated");
         fs::path old = p;
         old += kOldSuffix;
         replace_file(p, tmp, old);
         f.close();
+        step("file replaced");
         try {
             check(p);
         } catch (...) {
@@ -651,6 +654,38 @@ std::optional<FileChange> write_tags(const fs::path& p, const serato::MarkerTags
     c.before = hash_file(p);
     c.undo = inverse(f, splices);
     return commit(p, f, std::move(c), splices, &keep, before);
+}
+
+int m4a_offset_ms(const fs::path& p) {
+    WinFile f(p, WinFile::Mode::read);
+    Shape s = shape_of(f, p);
+    int tracks = 0;
+    bool known = false;
+    auto find = [](const std::vector<Atom>& v, const char* id) -> const Atom* { for (auto& a : v) if (a.id == id) return &a; return nullptr; };
+    for (auto& c : s.chunks) {
+        if (c.id != "moov") continue;
+        Bytes m = f.read(c.at, c.size);
+        for (auto& trak : atoms(m)) {
+            if (trak.id != "trak") continue;
+            tracks++;
+            auto t = atoms(trak.data);
+            const Atom *edts = find(t, "edts"), *mdia = find(t, "mdia");
+            if (!edts || !mdia) continue;
+            auto e = atoms(edts->data), md = atoms(mdia->data);
+            const Atom *elst = find(e, "elst"), *mdhd = find(md, "mdhd"), *minf = find(md, "minf");
+            if (!elst || !mdhd || !minf || elst->data.size() != 20 || elst->data[0] != 0 || mdhd->data.size() < 16 || mdhd->data[0] != 0) continue;
+            auto mi = atoms(minf->data);
+            const Atom* stbl = find(mi, "stbl");
+            if (!stbl) continue;
+            auto st = atoms(stbl->data);
+            const Atom* stsd = find(st, "stsd");
+            // One edit that skips 1024 samples, 44.1 kHz, AAC.
+            known = be32(View(elst->data).subspan(4)) == 1 && be32(View(elst->data).subspan(12)) == 1024 && be32(View(mdhd->data).subspan(12)) == 44100 &&
+                    stsd && stsd->data.size() >= 16 && str(View(stsd->data).subspan(12, 4)) == "mp4a";
+        }
+    }
+    if (tracks != 1 || !known) throw FormatError("Serato and rekordbox time this kind of M4A differently, and DJSync does not know by how much yet");
+    return 71; // 1024 + 2112 samples
 }
 
 FileChange undo_change(const FileChange& was, const BeforeWrite& before) {
