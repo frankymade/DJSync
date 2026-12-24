@@ -145,7 +145,7 @@ Open:
 
 ## Download page
 
-`index.html` and `site/`, shown by GitHub Pages from the root of `main`. One hand-written file with the app's colors, fonts and corners, and no framework. The pictures come from `djsync-shots` at the exact size they are shown at, so they stay sharp. The three newest pushes are written into the page and refreshed from GitHub when it answers. `tools/release.ps1` updates the version on it.
+`index.html` and `site/`, shown by GitHub Pages from the root of `main`. One hand-written file with the app's colors, fonts and corners, and no framework. The pictures come from `djsync-shots` at the exact size they are shown at, so they stay sharp. The three newest pushes are written into the page and refreshed from GitHub when it answers. The version next to the button comes from the newest published release, because a new one takes minutes to build.
 
 ## Known risks
 

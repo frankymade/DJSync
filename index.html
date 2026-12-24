@@ -198,7 +198,7 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
         <a class="button main" href="https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
         <a class="button" href="https://github.com/frankymade/DJSync">View on GitHub</a>
       </div>
-      <p class="small">Version <span class="version">0.1.1</span>, 5 MB. Windows 10 and 11, 64-bit.</p>
+      <p class="small">5 MB. Windows 10 and 11, 64-bit.<span class="version"></span></p>
     </div>
     <aside class="changes" aria-labelledby="changes">
       <h2 id="changes">Latest changes</h2>
@@ -339,7 +339,7 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
       <div class="actions">
         <a class="button main" href="https://github.com/frankymade/DJSync/releases/latest/download/DJSync.exe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
       </div>
-      <p class="small">Version <span class="version">0.1.1</span>, 5 MB. Windows 10 and 11, 64-bit.</p>
+      <p class="small">5 MB. Windows 10 and 11, 64-bit.<span class="version"></span></p>
     </div>
   </div>
 </main>
@@ -358,29 +358,37 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
 <dialog aria-label="Picture"><button type="button" aria-label="Close the picture"><img alt=""></button></dialog>
 
 <script>
-// The three newest pushes. The ones in the page stay if GitHub does not answer.
-(async () => {
-  const key = 'djsync-changes', old = 15 * 60e3;
-  let list;
-  try { const kept = JSON.parse(localStorage.getItem(key)); if (Date.now() - kept.at < old) list = kept.list; } catch {}
+// What GitHub says about DJSync, asked once in 15 minutes at most. The page is complete without an answer.
+const ask = async (what, pick, show) => {
+  const key = 'djsync ' + what;
   try {
-    if (!list) {
-      const answer = await fetch('https://api.github.com/repos/frankymade/DJSync/commits?per_page=3');
+    let kept;
+    try { kept = JSON.parse(localStorage.getItem(key)); } catch {}
+    if (!kept || !(Date.now() - kept.at < 15 * 60e3)) {
+      const answer = await fetch('https://api.github.com/repos/frankymade/DJSync/' + what);
       if (!answer.ok) return;
-      list = (await answer.json()).map(c => ({ name: c.commit.message.split('\n')[0], date: c.commit.committer.date, id: c.sha }));
-      try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), list })); } catch {}
+      kept = { at: Date.now(), is: pick(await answer.json()) };
+      try { localStorage.setItem(key, JSON.stringify(kept)); } catch {}
     }
-    document.querySelectorAll('.changes li a').forEach((a, i) => {
-      const c = list[i];
-      if (!c || !/^[0-9a-f]{40}$/.test(c.id)) return;
-      a.href = 'https://github.com/frankymade/DJSync/commit/' + c.id;
-      a.querySelector('span').textContent = c.name;
-      const time = a.querySelector('time');
-      time.dateTime = c.date;
-      time.textContent = new Date(c.date).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-    });
+    show(kept.is);
   } catch {}
-})();
+};
+// The three newest pushes.
+ask('commits?per_page=3', all => all.map(c => ({ name: c.commit.message.split('\n')[0], date: c.commit.committer.date, id: c.sha })), list => {
+  document.querySelectorAll('.changes li a').forEach((a, i) => {
+    const c = list[i];
+    if (!c || !/^[0-9a-f]{40}$/.test(c.id)) return;
+    a.href = 'https://github.com/frankymade/DJSync/commit/' + c.id;
+    a.querySelector('span').textContent = c.name;
+    const time = a.querySelector('time');
+    time.dateTime = c.date;
+    time.textContent = new Date(c.date).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  });
+});
+// The version behind the button. A new one takes a while to build, so only GitHub knows when it is there.
+ask('releases/latest', r => r.tag_name, tag => {
+  if (/^v\d+\.\d+\.\d+$/.test(tag)) document.querySelectorAll('.version').forEach(e => e.textContent = ' Version ' + tag.slice(1) + '.');
+});
 
 // Pictures open at full size on the page. Without this they open as files.
 const view = document.querySelector('dialog'), big = view.querySelector('img');

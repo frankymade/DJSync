@@ -27,11 +27,11 @@ $now = [regex]::Match($text, 'project\(DJSync VERSION (\d+\.\d+\.\d+)').Groups[1
 if (-not $now) { Stop-Release "CMakeLists.txt has no version in it." }
 if ([version]$Version -lt [version]$now) { Stop-Release "CMakeLists.txt already says $now. The new version cannot be lower." }
 
-# The download page says the version too, in what people see and in what search engines read.
+# The download page says the version to search engines. What people see there comes from the published release.
 $page = "$PWD\index.html"
 $html = [IO.File]::ReadAllText($page)
-$shown = '(?<=<span class="version">|"softwareVersion": ")\d+\.\d+\.\d+'
-if ([regex]::Matches($html, $shown).Count -ne 3) { Stop-Release "index.html should have the version in 3 places." }
+$shown = '(?<="softwareVersion": ")\d+\.\d+\.\d+'
+if ([regex]::Matches($html, $shown).Count -ne 1) { Stop-Release "index.html should have one softwareVersion." }
 
 $notes = & "$PSScriptRoot\release_notes.ps1" $Version
 if (-not $notes) { Stop-Release "CHANGELOG.md has nothing under ""## $Version"". Write what changed there and commit it." }
