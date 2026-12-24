@@ -18,7 +18,6 @@ struct MpegInfo {
     uint32_t frames = 0;        // from the Xing or Info frame, 0 if unknown
     uint64_t first_frame = 0;
     TimingCase timing = TimingCase::NoInfoTag;
-    bool vbr_header() const { return info_tag == "Xing"; }
 };
 
 const char* to_string(TimingCase c);

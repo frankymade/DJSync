@@ -637,10 +637,6 @@ Sha hash_spliced(const fs::path& p, const std::vector<Splice>& s) {
     apply_splices(f, s, [&](View v) { h.add(v); });
     return h.done();
 }
-std::vector<Splice> invert(const fs::path& p, const std::vector<Splice>& s) {
-    WinFile f(p, WinFile::Mode::read);
-    return inverse(f, s);
-}
 
 std::optional<FileChange> write_tags(const fs::path& p, const serato::MarkerTags& want, const BeforeWrite& before) {
     WinFile f(p, WinFile::Mode::hold);

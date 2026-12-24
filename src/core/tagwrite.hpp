@@ -26,7 +26,6 @@ Fingerprint fingerprint(const std::filesystem::path& file);
 std::vector<Splice> plan_tags(const std::filesystem::path& file, const serato::MarkerTags& want);
 
 Sha hash_spliced(const std::filesystem::path& file, const std::vector<Splice>& splices);
-std::vector<Splice> invert(const std::filesystem::path& file, const std::vector<Splice>& splices);
 
 struct FileChange {
     std::filesystem::path path;

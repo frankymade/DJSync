@@ -11,9 +11,8 @@ struct Spring {
     bool moving() const;
 };
 
-// Strong ease-out for things that appear or change; ease-in-out for things that move across the screen.
+// Strong ease-out for things that appear or change. What moves across the screen uses a spring.
 float ease_out(float t);
-float ease_in_out(float t);
 
 namespace anim {
 struct State;                // each window has its own

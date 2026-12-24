@@ -29,7 +29,6 @@ static float bezier(float t, float x1, float y1, float x2, float y2) {
     return at(u, y1, y2);
 }
 float ease_out(float t) { return bezier(t, 0.23f, 1, 0.32f, 1); }
-float ease_in_out(float t) { return bezier(t, 0.77f, 0, 0.175f, 1); }
 
 namespace anim {
 namespace {

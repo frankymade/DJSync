@@ -143,7 +143,6 @@ public:
     LibraryView* find(int64_t folder);
     LibraryView& add_view(int64_t folder);
     Page page() const { return page_; }
-    bool dialog_open() const { return asking_; }
     bool syncing() const;
 
 private:
