@@ -225,14 +225,14 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
       <div class="beside">
         <div>
           <h2>See what changes before anything is written</h2>
-          <p>On the first start, DJSync finds both libraries and suggests your music folder. Then it lists every cue it would add, so you decide before the first sync.</p>
+          <p>On the first start, DJSync finds both libraries and suggests your music folder. Then it lists everything it would copy, so you decide before the first sync.</p>
         </div>
         <figure class="window">
           <div><img src="site/found.webp" srcset="site/found.webp 1x, site/found@2x.webp 2x" width="700" height="480" loading="lazy" alt="The first screen of DJSync, with the Serato and the rekordbox library found"></div>
         </figure>
       </div>
       <figure class="window wide">
-        <div><img src="site/review.webp" srcset="site/review.webp 1x, site/review@2x.webp 2x" width="1120" height="720" loading="lazy" alt="The review: 1,248 tracks, 138 cues to rekordbox, 64 cues to Serato and 13 conflicts, with a list of the tracks that change"></div>
+        <div><img src="site/review.webp" srcset="site/review.webp 1x, site/review@2x.webp 2x" width="1120" height="720" loading="lazy" alt="The review: 1,248 tracks, 138 cues to rekordbox, 64 cues to Serato, 58 comments and 13 conflicts, with a list of the tracks that change"></div>
       </figure>
     </div>
   </section>
@@ -282,7 +282,7 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
         <figure><a href="site/folder-full.webp"><img src="site/folder.webp" srcset="site/folder.webp 1x, site/folder@2x.webp 2x" width="548" height="313" loading="lazy" alt="Choosing a music folder. The suggested ones show how many of their tracks each program knows."></a><figcaption>It suggests the folders that hold most of your tracks.</figcaption></figure>
         <figure><a href="site/syncing-full.webp"><img src="site/syncing.webp" srcset="site/syncing.webp 1x, site/syncing@2x.webp 2x" width="548" height="313" loading="lazy" alt="A sync in progress. Tracks turn to Synced one after the other."></a><figcaption>A sync in progress. You can stop it at any time.</figcaption></figure>
         <figure><a href="site/libraries-full.webp"><img src="site/libraries.webp" srcset="site/libraries.webp 1x, site/libraries@2x.webp 2x" width="548" height="313" loading="lazy" alt="Three music folders, each with its state and a Sync button"></a><figcaption>Sync several music folders, each by itself.</figcaption></figure>
-        <figure><a href="site/waiting-full.webp"><img src="site/waiting.webp" srcset="site/waiting.webp 1x, site/waiting@2x.webp 2x" width="548" height="313" loading="lazy" alt="A notice says that rekordbox is open and that DJSync adds its cues when it is closed"></a><figcaption>It tells you when rekordbox has to be closed first.</figcaption></figure>
+        <figure><a href="site/waiting-full.webp"><img src="site/waiting.webp" srcset="site/waiting.webp 1x, site/waiting@2x.webp 2x" width="548" height="313" loading="lazy" alt="A notice says that rekordbox is open and that DJSync adds the changes when it is closed"></a><figcaption>It tells you when rekordbox has to be closed first.</figcaption></figure>
         <figure><a href="site/settings-full.webp"><img src="site/settings.webp" srcset="site/settings.webp 1x, site/settings@2x.webp 2x" width="548" height="313" loading="lazy" alt="Settings: main program, automatic sync, where the libraries are, and backups"></a><figcaption>Choose your main program and turn on automatic sync.</figcaption></figure>
         <figure><a href="site/update-full.webp"><img src="site/update.webp" srcset="site/update.webp 1x, site/update@2x.webp 2x" width="548" height="313" loading="lazy" alt="A notice about a new version, with the buttons What's new, Later and Update"></a><figcaption>New versions install with one click.</figcaption></figure>
       </div>
@@ -298,6 +298,7 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
       <dl class="facts">
         <div><dt>Programs</dt><dd>Checked with Serato DJ Pro 5.0.0 and rekordbox 6.8.5.</dd></div>
         <div><dt>Cues</dt><dd>Hot cues on pads A to H, with position, name and color. Loops and memory cues stay as they are and are not synced.</dd></div>
+        <div><dt>Comments</dt><dd>Copied from Serato to rekordbox. A comment you typed in rekordbox yourself stays.</dd></div>
         <div><dt>Music files</dt><dd>MP3, WAV, AIFF, FLAC, and M4A with AAC at 44.1 kHz. Apple Lossless is skipped. Only the cue tags change, never the audio.</dd></div>
         <div><dt>Windows</dt><dd>Made for Windows 10 (1809 or later) and Windows 11, 64-bit. Tested on Windows 10 22H2.</dd></div>
         <div><dt>Privacy</dt><dd>There is no account and no tracking. DJSync goes online only to ask GitHub for a newer version, and you can turn that off.</dd></div>
@@ -326,7 +327,8 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
         <div><h3>Can I move my Serato hot cues to rekordbox?</h3><p>Yes. Choose your music folder and DJSync copies the cues of every track in it. The tracks have to be in your rekordbox collection already.</p></div>
         <div><h3>Does it also work from rekordbox to Serato?</h3><p>Yes. Cues you set in rekordbox are written to the Serato tags in your music files, where Serato reads them.</p></div>
         <div><h3>Are the cue colors the same?</h3><p>As close as they can be. rekordbox has 16 cue colors, so a Serato color becomes the closest one.</p></div>
-        <div><h3>Does it sync loops, beatgrids or playlists?</h3><p>No, only hot cues. DJSync leaves everything else as it is.</p></div>
+        <div><h3>Does it copy comments?</h3><p>Yes, from Serato to rekordbox, in the same sync as the cues. If you typed your own comment in rekordbox, DJSync leaves it alone.</p></div>
+        <div><h3>Does it sync loops, beatgrids or playlists?</h3><p>No, only hot cues and comments. DJSync leaves everything else as it is.</p></div>
         <div><h3>Do I have to close rekordbox?</h3><p>Yes, for the cues that go to rekordbox. If it is open, they wait and are written when you close it.</p></div>
         <div><h3>Is there a Mac version?</h3><p>No. DJSync runs on Windows only.</p></div>
       </div>

@@ -39,6 +39,7 @@ After that:
 - **Automatic sync** (in Settings) does this a few seconds after you change a cue.
 - Close the window and DJSync stays next to the clock.
 - If Serato is open, load a track again to see its new cues.
+- Comments you typed in Serato go to rekordbox with the cues.
 
 ![The small window next to the clock](docs/images/tray.png)
 
@@ -77,6 +78,7 @@ Restoring is itself listed in History, so you can undo that too.
 | --- | --- |
 | Programs | Serato DJ Pro 5.0.0 and rekordbox 6.8.5 are the versions it was checked with |
 | Cues | Hot cues on pads A to H: position, name and color |
+| Comments | From Serato to rekordbox |
 | Files | MP3, WAV, AIFF, FLAC, and M4A with AAC at 44.1 kHz |
 | Windows | Made for Windows 10 (1809 or later) and Windows 11, 64-bit. Tested on Windows 10 22H2 |
 
@@ -85,6 +87,7 @@ If DJSync meets a rekordbox library or a file it does not know, it leaves it alo
 ## Known limits
 
 - Loops and memory cues are not synced. They are left as they are.
+- Comments go one way, from Serato to rekordbox. DJSync fills an empty comment and updates one that came from Serato. A comment you typed or cleared in rekordbox stays that way.
 - Skipped, because their cue timing could not be measured: Apple Lossless (ALAC), M4A at other sample rates, and some M4A files from iTunes.
 - FLAC files with changing block sizes, and files whose name does not match their content (an AIFF named `.wav`), are skipped.
 - Tracks have to be in your rekordbox collection. For the ones that are not, DJSync can export an XML file to import in rekordbox.
