@@ -19,6 +19,7 @@ std::string clock(float t, bool tenths) {
     return b;
 }
 std::string plural(int n, const char* one, const char* many) { return number(n) + " " + (n == 1 ? one : many); }
+std::string named(Work w) { return w.cues && w.comments ? plural(w.all(), "change", "changes") : w.comments ? plural(w.comments, "comment", "comments") : plural(w.cues, "cue", "cues"); }
 std::string sentence(std::string s) {
     if (s.empty()) return s;
     if (s.rfind("rekordbox", 0) != 0) s[0] = char(std::toupper(static_cast<unsigned char>(s[0]))); // a name that is written small

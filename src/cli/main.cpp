@@ -317,7 +317,7 @@ static int sync(int argc, wchar_t** argv) {
     for (auto& p : e.repairs()) printf("repair: %s\n", p.c_str());
     for (;;) {
         SyncReport r = e.sync(folder, o);
-        printf("%zu tracks, %zu opened. %s %d to Serato, %d to rekordbox, %d conflicts, %d tracks lose a cue\n", r.tracks, r.read, o.preview ? "Would write" : "Wrote", r.to_serato, r.to_rekordbox, r.conflicts, r.deletes);
+        printf("%zu tracks, %zu opened. %s %d to Serato, %d to rekordbox, %d comments, %d conflicts, %d tracks lose a cue\n", r.tracks, r.read, o.preview ? "Would write" : "Wrote", r.to_serato, r.to_rekordbox, r.comments, r.conflicts, r.deletes);
         if (r.ask_deletes) printf("Nothing was written: this would delete cues from %d tracks. Use --allow-deletes to go ahead\n", r.deletes);
         if (!r.rekordbox_problem.empty()) printf("rekordbox: %s\n", r.rekordbox_problem.c_str());
         if (r.put_back) printf("%d cues put back after Serato saved over them\n", r.put_back);
@@ -328,8 +328,8 @@ static int sync(int argc, wchar_t** argv) {
         for (auto& p : r.notes) why["note: " + p.text]++;
         for (auto& [k, n] : why) printf("%5d  %s\n", n, k.c_str());
         if (!r.snapshot.empty()) printf("backup %s\n", u8(r.snapshot.filename().wstring()).c_str());
-        if (r.waiting) printf("%d changes waiting for rekordbox to close\n", r.waiting);
-        if (!r.waiting || !wait || o.preview) return r.ask_deletes ? 2 : 0;
+        if (r.waiting_tracks) printf("%d tracks waiting for rekordbox to close\n", r.waiting_tracks);
+        if (!r.waiting_tracks || !wait || o.preview) return r.ask_deletes ? 2 : 0;
         fflush(stdout);
         wait_for_exit(rekordbox_exe, nullptr);
     }

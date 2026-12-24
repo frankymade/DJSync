@@ -13,10 +13,12 @@ struct LibTrack {
     int offset = 0;                   // Serato: how many ms later rekordbox counts the same moment
     std::string title, artist;        // for showing the track
     double seconds = 0;
+    std::string comment;
 };
 struct LibEdit {
     std::filesystem::path file;
     std::vector<serato::CueEdit> edits;
+    std::optional<RbComment> comment; // rekordbox only: DJSync never writes one to a music file
 };
 struct LibResult {
     std::filesystem::path file;

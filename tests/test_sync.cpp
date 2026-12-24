@@ -45,6 +45,30 @@ struct World {
         for (auto& f : songs) v.push_back({f, e});
         for (auto& r : RekordboxProvider(db, root / "look").write(s, v)) REQUIRE(r.error == "");
     }
+    // Serato saves a comment: the same music and cues, with another comment in the tag. An empty one is no comment.
+    void say(const std::string& text, int i = 0) {
+        std::vector<CueEdit> keep;
+        for (auto& c : serato(i)) keep.push_back({c.slot, c});
+        Bytes b = mp3(3, 0), f;
+        if (!text.empty()) { put(f, "COMM"); put_be32(f, uint32_t(text.size() + 5)); f.insert(f.end(), {0, 0, 3, 'e', 'n', 'g', 0}); put(f, text); }
+        const size_t n = (size_t(b[8]) << 7 | b[9]) + f.size();
+        b[8] = uint8_t(n >> 7); b[9] = uint8_t(n & 127);
+        b.insert(b.begin() + 10, f.begin(), f.end());
+        save(songs[size_t(i)], b);
+        if (!keep.empty()) in_serato(keep, i);
+    }
+    std::string comment(int i = 0) { return RekordboxProvider(db, root / "look").read({songs[size_t(i)]})[0].comment; }
+    void type(const std::string& text, int i = 0) { rb_sql("UPDATE djmdContent SET Commnt='" + text + "' WHERE ID='" + std::to_string(i + 1) + "'"); } // the user, in rekordbox
+    void rb_sql(const std::string& q) { Db d = Db::open_rekordbox(db, true); d.exec(q); d.query("PRAGMA wal_checkpoint(TRUNCATE)"); }
+    std::vector<Db::Row> rb_query(const std::string& q) {
+        fs::create_directories(root / "look");
+        fs::path copy = root / "look" / "q.db";
+        fs::copy_file(db, copy, fs::copy_options::overwrite_existing);
+        auto v = Db::open_rekordbox(copy).query(q);
+        std::error_code e;
+        for (const char* x : {"", "-wal", "-shm"}) fs::remove(copy.string() + x, e);
+        return v;
+    }
     // Both libraries and DJSync's own database, byte for byte.
     std::map<std::string, Bytes> everything() {
         std::map<std::string, Bytes> m;
@@ -55,7 +79,7 @@ struct World {
     void settled() {
         auto before = everything();
         auto r = sync();
-        CHECK(r.to_serato + r.to_rekordbox + r.conflicts + r.waiting == 0);
+        CHECK(r.to_serato + r.to_rekordbox + r.conflicts + r.waiting + r.comments + r.waiting_comments == 0);
         CHECK(r.read == 0);
         CHECK(r.snapshot.empty());
         CHECK((everything() == before));
@@ -382,6 +406,134 @@ TEST_CASE("a restored sync is not undone by the next one") {
     CHECK(snaps.size() == 4);
 }
 
+TEST_CASE("comments go from Serato to rekordbox and never replace the user's own") {
+    World w(4);
+    w.say("into song 1", 0);
+    w.say("from Serato", 1);
+    w.type("my own", 1);
+    w.say("the same", 2);
+    w.type("the same ", 2); // rekordbox read it from the file, with a space after it
+    w.in_serato({{0, cue(0, 1000)}}, 0);
+    const Bytes songs[] = {load(w.songs[0]), load(w.songs[1])};
+    SyncOptions look;
+    look.preview = true;
+    auto r = w.sync(look);
+    CHECK((r.comments == 1 && r.to_rekordbox == 1 && r.waiting_comments == 0));
+    CHECK(w.comment(0) == "");
+    r = w.sync();
+    CHECK(r.problems.empty());
+    CHECK((r.comments == 1 && r.to_rekordbox == 1));
+    CHECK(w.comment(0) == "into song 1");
+    CHECK(w.comment(1) == "my own");
+    CHECK(w.comment(2) == "the same ");
+    CHECK((load(w.songs[0]) == songs[0]));
+    CHECK((load(w.songs[1]) == songs[1]));
+    CHECK(Engine(w.root / "data", w.db).history()[0].comments == 1);
+    // As rekordbox saves a typed comment. The cue took two numbers of the change counter first.
+    CHECK((w.rb_query("SELECT TrackInfoUpdated, CueUpdated, rb_local_usn FROM djmdContent WHERE ID='1'")[0] == Db::Row{"3", "1", "104"}));
+    CHECK((w.rb_query("SELECT int_1 FROM agentRegistry")[0] == Db::Row{"104"}));
+    CHECK((w.rb_query("SELECT TrackInfoUpdated, CueUpdated, rb_local_usn, updated_at FROM djmdContent WHERE ID='2'")[0] == Db::Row{"2", {}, {}, {}}));
+    w.settled();
+
+    // A later change in Serato follows, also where rekordbox had the comment already.
+    w.say("into song 2 (it's \xC3\xA9)", 0);
+    w.say("changed", 2);
+    CHECK(w.sync().comments == 2);
+    CHECK(w.comment(0) == "into song 2 (it's \xC3\xA9)");
+    CHECK(w.comment(2) == "changed");
+    w.settled();
+
+    // What the user types in rekordbox stays, whatever Serato does afterwards.
+    w.type("typed", 0);
+    w.settled();
+    w.say("into song 3", 0);
+    CHECK(w.sync().comments == 0);
+    CHECK(w.comment(0) == "typed");
+    // Clearing it lets the next one in, but one that was cleared is not brought back.
+    w.type("", 0);
+    CHECK(w.sync().comments == 1);
+    CHECK(w.comment(0) == "into song 3");
+    w.type("", 0);
+    CHECK(w.sync().comments == 0);
+    CHECK(w.comment(0) == "");
+    w.settled();
+    // Removed in Serato: rekordbox keeps it.
+    w.say("", 2);
+    CHECK(w.sync().comments == 0);
+    CHECK(w.comment(2) == "changed");
+    // Removed from rekordbox and added again: a new, empty entry.
+    for (const char* t : {"djmdCue", "contentCue"}) w.rb_sql(std::string("DELETE FROM ") + t);
+    w.rb_sql("UPDATE djmdContent SET ID='9', UUID='u9' WHERE ID='1'");
+    CHECK(w.sync().comments == 1);
+    CHECK(w.comment(0) == "into song 3");
+    w.settled();
+}
+
+TEST_CASE("comments wait for rekordbox and can be taken back") {
+    World w(2);
+    w.say("one", 0);
+    w.say("two", 1);
+    {
+        FakeProgram open(w.root);
+        rekordbox_exe = open.name.c_str();
+        auto r = w.sync();
+        CHECK((r.waiting_comments == 2 && r.waiting_tracks == 2 && r.waiting == 0 && r.comments == 0));
+        CHECK((r.views[0].waiting && r.views[0].copy_comment && r.views[0].comment == (r.views[0].file == w.songs[0] ? "one" : "two")));
+        CHECK(r.snapshot.empty());
+        rekordbox_exe = kNoRekordbox;
+    }
+    const Bytes db = load(w.db);
+    auto r = w.sync();
+    CHECK((r.comments == 2 && !r.views[0].copy_comment && r.views[0].rekordbox_comment == r.views[0].comment));
+    SUBCASE("exactly") {
+        CHECK(Engine(w.root / "data", w.db).restore(r.snapshot).problems.empty());
+        CHECK((load(w.db) == db));
+        // And the restore too.
+        auto h = Engine(w.root / "data", w.db).history();
+        CHECK(Engine(w.root / "data", w.db).restore(h[0].snapshot).problems.empty());
+        CHECK(w.comment(0) == "one");
+        w.settled();
+    }
+    SUBCASE("after rekordbox was used, but not over what the user typed since") {
+        w.type("typed since", 1);
+        auto x = Engine(w.root / "data", w.db).restore(r.snapshot);
+        CHECK((x.problems.empty() && x.database));
+        CHECK(w.comment(0) == "");
+        CHECK(w.comment(1) == "typed since");
+        CHECK((w.rb_query("SELECT Title FROM djmdContent WHERE ID='1'")[0] == Db::Row{"t"}));
+        CHECK(w.sync().comments == 1); // like a cue that was taken back
+        CHECK(w.comment(1) == "typed since");
+        w.settled();
+    }
+    SUBCASE("with a backup from before there were comments") {
+        { Db d = Db::open_own(r.snapshot / "snapshot.db"); d.exec("DROP TABLE comments"); d.exec("DROP TABLE old_comments"); }
+        w.rb_sql("UPDATE djmdContent SET Title='used'");
+        CHECK(Engine(w.root / "data", w.db).restore(r.snapshot).problems.empty());
+        CHECK(w.comment(0) == "one");
+        w.settled();
+    }
+}
+
+TEST_CASE("comments are found after updating from a version that did not read them") {
+    World w(2);
+    w.say("hello", 1);
+    for (int i = 0; i < 2; i++) w.in_serato({{0, cue(0, 1000)}}, i);
+    w.sync();
+    w.type("", 1);
+    {
+        Db d = Db::open_own(w.root / "data" / "djsync.db");
+        d.exec("DROP TABLE comments");
+        d.exec("ALTER TABLE files DROP COLUMN comment");
+        d.exec("ALTER TABLE history DROP COLUMN comments");
+        d.exec("PRAGMA user_version=2");
+    }
+    CHECK(Engine(w.root / "data", w.db).history().size() == 1);
+    auto r = w.sync();
+    CHECK((r.read == 2 && r.comments == 1 && r.to_serato + r.to_rekordbox + r.conflicts == 0));
+    CHECK(w.comment(1) == "hello");
+    w.settled();
+}
+
 TEST_CASE("one bad track does not stop the others") {
     World w(4);
     for (int i = 0; i < 4; i++) w.in_rekordbox({{0, cue(0, 1000 + i, rb(0xCC0000))}}, i);
@@ -596,6 +748,36 @@ TEST_CASE("titles, artists and lengths are read from every kind of file") {
     CHECK(w.seconds == doctest::Approx(2.5));
     CHECK(read_serato_tags((save(d.p / "a.flac", flac(100, true)), d.p / "a.flac")).title == "abc");
     CHECK(read_serato_tags((save(d.p / "a.m4a", m4a(true, 50)), d.p / "a.m4a")).title == "hi");
+    // Comments: only the one without a label, which is the one Serato shows. Notes that iTunes and converters add have one.
+    auto comm = [&](uint8_t enc, const Bytes& label_and_text) { return frame("COMM", enc, cat({text("eng"), label_and_text})); };
+    auto said = [&](const Bytes& frames) { return look("c.mp3", cat({tag(frames), mpeg_audio()})); };
+    CHECK(said(cat({comm(0, {'n', 0, 'b', 'a', 'd'}), comm(0, {0, 'J', 'o', 's', 0xE9})})).comment == "Jos\xC3\xA9");
+    CHECK(said(comm(1, {0xFF, 0xFE, 0, 0, 0xFF, 0xFE, 0x1C, 0x59, 'a', 0})).comment == "\xE5\xA4\x9C" "a");
+    CHECK(said(comm(3, {0, 'a', '\r', '\n', 'b', ' '})).comment == "a  b");
+    CHECK(said(comm(0, {'i', 'T', 'u', 'n', 'N', 'O', 'R', 'M', 0, '1'})).comment == "");
+    for (const Bytes& broken : {frame("COMM", 0, {}), frame("COMM", 1, {'e', 'n', 'g', 0xFF}), comm(0, {'n', 'o'})}) {
+        auto x = said(cat({broken, frame("TIT2", 0, text("still"))}));
+        CHECK((x.problem.empty() && x.comment.empty() && x.title == "still"));
+    }
+    CHECK(read_serato_tags((save(d.p / "c.aif", riff(false, tag(comm(0, {0, 'h', 'i'})))), d.p / "c.aif")).comment == "hi");
+    // In a FLAC file Serato shows DESCRIPTION, and COMMENT only without one.
+    auto vorbis = [&](std::initializer_list<const char*> fields) {
+        Bytes c, b;
+        le32(c, 0); le32(c, uint32_t(fields.size()));
+        for (auto* f : fields) { le32(c, uint32_t(strlen(f))); put(c, f); }
+        put(b, "fLaC"); b.insert(b.end(), {0, 0, 0, 34}); put(b, View(noise(34, 3))); b.insert(b.end(), {0x84, 0, 0, uint8_t(c.size())}); put(b, View(c)); put(b, View(noise(500, 4)));
+        save(d.p / "c.flac", b);
+        return read_serato_tags(d.p / "c.flac").comment;
+    };
+    CHECK(vorbis({"TITLE=t", "comment=x"}) == "x");
+    CHECK(vorbis({"COMMENT=x", "Description=y"}) == "y");
+    CHECK(vorbis({"DESCRIPTION=y", "COMMENT= "}) == "y");
+    CHECK(vorbis({"COMMENT= "}) == "");
+    CHECK(vorbis({"TITLE=t"}) == "");
+    Bytes mp = m4a(true, 50);
+    const Bytes nam = text("\xA9nam"), cmt = text("\xA9" "cmt");
+    std::copy(cmt.begin(), cmt.end(), std::search(mp.begin(), mp.end(), nam.begin(), nam.end()));
+    CHECK(read_serato_tags((save(d.p / "c.m4a", mp), d.p / "c.m4a")).comment == "hi");
     // Damaged text never reaches the screen as it is.
     CHECK(look("b.mp3", cat({tag(frame("TIT2", 3, {'a', '\n', 0xC3})), mpeg_audio()})).title == "a \xC3\x83");
     CHECK(look("c.mp3", cat({tag(frame("TIT2", 1, {})), mpeg_audio()})).title == "");
@@ -655,7 +837,7 @@ TEST_CASE("the view of each track follows a sync") {
     SyncOptions s;
     float part = 0;
     s.cancel = &stop;
-    s.progress = [&](const SyncProgress& x) { CHECK(x.part >= part); part = x.part; if (std::string(x.stage) == "Writing rekordbox cues" && x.done) stop = true; };
+    s.progress = [&](const SyncProgress& x) { CHECK(x.part >= part); part = x.part; if (std::string(x.stage) == "Writing to rekordbox" && x.done) stop = true; };
     r = w.sync(s);
     CHECK((r.cancelled && r.rekordbox_problem.empty() && r.to_rekordbox == 0 && w.rekordbox(2).size() == 1));
     CHECK(w.sync().to_rekordbox == 1);
@@ -756,10 +938,11 @@ DWORD finish(Child& c) {
 struct CrashWorld : World {
     std::vector<Fingerprint> prints;
     CrashWorld() : World(3) {
-        for (int i = 0; i < 3; i++) in_serato({{0, cue(0, 1000, 0xCC0000, "s")}, {1, cue(1, 1500)}}, i);
+        for (int i = 0; i < 3; i++) { say("old", i); in_serato({{0, cue(0, 1000, 0xCC0000, "s")}, {1, cue(1, 1500)}}, i); }
         in_rekordbox_all({{4, cue(4, 2000, rb(0x00CC00), "r")}});
         sync();
         for (int i = 0; i < 3; i++) {
+            say("new", i);
             in_serato({{0, {}}, {2, cue(2, 3000)}}, i);
             prints.push_back(fingerprint(songs[size_t(i)]));
         }
@@ -781,6 +964,7 @@ struct CrashWorld : World {
                 CHECK(side[2].slot == 5);
             }
             CHECK(fingerprint(songs[size_t(i)]) == prints[size_t(i)]);
+            CHECK(comment(i) == "new");
         }
         CHECK_FALSE(leftovers());
         settled();

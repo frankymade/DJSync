@@ -69,7 +69,7 @@ std::string why_read_only(const Db& d) {
         "rb_local_usn", "created_at", "updated_at"};
     if (d.columns("djmdCue") != cue || d.columns("contentCue") != content_cue) return "this rekordbox version stores cues in a layout DJSync does not know";
     auto have = d.columns("djmdContent");
-    for (const char* c : {"ID", "FolderPath", "FileType", "SampleRate", "CueUpdated", "UUID", "rb_local_deleted", "rb_local_usn", "updated_at"})
+    for (const char* c : {"ID", "FolderPath", "FileType", "SampleRate", "CueUpdated", "Commnt", "TrackInfoUpdated", "UUID", "rb_local_deleted", "rb_local_usn", "updated_at"})
         if (std::find(have.begin(), have.end(), c) == have.end()) return "this rekordbox version stores tracks in a layout DJSync does not know";
     auto v = d.query("SELECT DBVersion FROM djmdProperty");
     if (v.size() != 1 || v[0][0] != "6000") return "this rekordbox database version is not one DJSync has been tested with";
@@ -82,13 +82,30 @@ std::string why_read_only(const Db& d) {
 
 int kind_of_slot(int s) { return s < 3 ? s + 1 : s + 2; }
 
-// Edits one track inside a savepoint. Returns the number of cues changed.
+static bool is_count(const std::string& s) { return !s.empty() && s.size() <= 9 && s.find_first_not_of("0123456789") == s.npos; }
+
+// rekordbox 6.8.5, when a comment is typed: the text, one more change of the track's details, and the change counter up by two.
+static bool edit_comment(const Db& d, const std::string& id, const RbComment& c) {
+    auto rows = d.query("SELECT Commnt, TrackInfoUpdated FROM djmdContent WHERE ID=? AND rb_local_deleted=0", {id});
+    if (rows.size() != 1) throw std::runtime_error("the track is no longer in the rekordbox collection");
+    const std::string now = rows[0][0].value_or(""), updated = rows[0][1].value_or("0");
+    if (now != c.was || now == c.to) return false;
+    if (!is_count(updated)) throw std::runtime_error("the rekordbox entry has unexpected values");
+    if (c.to.find('\0') != c.to.npos) throw std::runtime_error("the comment contains an invalid character");
+    const std::string usn = std::to_string(std::stoll(*d.query("SELECT int_1 FROM agentRegistry WHERE registry_id='localUpdateCount'")[0][0]) + 2);
+    d.exec("UPDATE djmdContent SET Commnt=?, TrackInfoUpdated=?, rb_local_usn=CAST(? AS INTEGER), updated_at=? WHERE ID=?", {c.to, std::to_string(std::stoll(updated) + 1), usn, utc_now(false), id});
+    d.exec("UPDATE agentRegistry SET int_1=CAST(? AS INTEGER) WHERE registry_id='localUpdateCount'", {usn});
+    if (d.query("SELECT Commnt FROM djmdContent WHERE ID=?", {id})[0][0] != c.to) throw std::runtime_error("the rekordbox comment did not read back correctly");
+    return true;
+}
+
+// Edits the cues of one track inside a savepoint. Returns how many changed.
 static int edit_track(const Db& d, const RbTrackEdit& t) {
     auto rows = d.query("SELECT FolderPath, FileType, UUID, CueUpdated FROM djmdContent WHERE ID=? AND rb_local_deleted=0", {t.content_id});
     if (rows.size() != 1) throw std::runtime_error("the track is no longer in the rekordbox collection");
     const std::string path = rows[0][0].value_or(""), type = rows[0][1].value_or(""), uuid = rows[0][2].value_or(""), updated = rows[0][3].value_or("0");
     if (type != "1" && type != "4" && type != "5" && type != "11" && type != "12") throw std::runtime_error("rekordbox cues for this file type have not been tested");
-    if (uuid.empty() || updated.find_first_not_of("0123456789") != updated.npos || updated.empty() || updated.size() > 9) throw std::runtime_error("the rekordbox entry has unexpected values");
+    if (uuid.empty() || !is_count(updated)) throw std::runtime_error("the rekordbox entry has unexpected values");
 
     auto old_json = d.query("SELECT ID, Cues FROM contentCue WHERE ContentID=? AND rb_local_deleted=0", {t.content_id});
     if (old_json.size() > 1) throw std::runtime_error("rekordbox holds two cue lists for this track");
@@ -166,9 +183,11 @@ std::vector<RbResult> apply_to_copy(const fs::path& copy, const std::vector<RbTr
         RbResult r{t.content_id, 0, {}};
         d.exec("SAVEPOINT track");
         try {
-            r.changed = edit_track(d, t);
+            if (!t.edits.empty()) r.changed = edit_track(d, t);
+            if (t.comment) r.comment = edit_comment(d, t.content_id, *t.comment);
         } catch (const std::exception& e) {
             d.exec("ROLLBACK TO track");
+            r.changed = 0;
             r.error = e.what();
         }
         d.exec("RELEASE track");

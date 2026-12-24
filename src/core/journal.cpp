@@ -45,6 +45,7 @@ Snapshot Snapshot::create(const fs::path& root) {
     d.exec("CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, done INTEGER, before TEXT, after TEXT, has1 INTEGER, has2 INTEGER, new1 INTEGER, new2 INTEGER, "
            "undo BLOB, old_markers1 BLOB, old_markers2 BLOB, new_markers1 BLOB, new_markers2 BLOB)");
     d.exec("CREATE TABLE rekordbox (path TEXT, done INTEGER, before TEXT, after TEXT)");
+    d.exec("CREATE TABLE old_comments (content_id TEXT, old TEXT, new TEXT)"); // missing in the backups of DJSync 0.1.3 and older
     d.exec("CREATE TABLE old_cues (content_id TEXT, slot INTEGER, ms INTEGER, color INTEGER, name TEXT)"); // ms NULL: the pad was empty
     step("backup half made");
     d.exec("COMMIT");
@@ -92,25 +93,28 @@ std::vector<RbResult> Snapshot::write_rekordbox(const fs::path& db, const std::v
         copy_database(db, work);
     });
     if (database_state(backup / db.filename()) != before || database_state(work / db.filename()) != before) throw std::runtime_error("the rekordbox database changed while it was being backed up. Try again");
-    std::vector<Db::Args> old;
+    std::vector<Db::Args> old, comments;
     {
         // Opens a second copy, since opening the backup itself could change it.
         Db d = Db::open_rekordbox(work / db.filename());
-        for (auto& t : tracks)
+        for (auto& t : tracks) {
+            if (t.comment) comments.push_back({t.content_id, t.comment->was, t.comment->to});
             for (auto& e : t.edits) {
                 auto r = d.query("SELECT InMsec, ColorTableIndex, Comment FROM djmdCue WHERE ContentID=? AND Kind=? AND rb_local_deleted=0", {t.content_id, std::to_string(kind_of_slot(e.slot))});
                 Db::Args a{t.content_id, std::to_string(e.slot), {}, {}, {}};
                 if (!r.empty()) { a[2] = r[0][0]; a[3] = r[0][1]; a[4] = r[0][2]; }
                 old.push_back(a);
             }
+        }
     }
     auto result = apply_to_copy(work / db.filename(), tracks, tick);
-    if (std::none_of(result.begin(), result.end(), [](auto& r) { return r.changed > 0; })) return result;
+    if (std::none_of(result.begin(), result.end(), [](auto& r) { return r.any(); })) return result;
     // Tracks that were skipped have nothing to restore.
-    std::set<std::string> changed;
-    for (auto& t : result) if (t.changed > 0) changed.insert(t.content_id);
+    std::set<std::string> changed, commented;
+    for (auto& t : result) { if (t.changed > 0) changed.insert(t.content_id); if (t.comment) commented.insert(t.content_id); }
     db_.exec("BEGIN"); // an error leaves this open, and closing the backup then drops it
     for (auto& a : old) if (changed.count(*a[0])) db_.exec("INSERT INTO old_cues VALUES (?,?,?,?,?)", a);
+    for (auto& a : comments) if (commented.count(*a[0])) db_.exec("INSERT INTO old_comments VALUES (?,?,?)", a);
     db_.exec("COMMIT");
     db_.exec("INSERT INTO rekordbox VALUES (?,0,?,?)", {utf8(fs::absolute(db)), before, database_state(work / db.filename())});
     step("database recorded");
@@ -166,14 +170,21 @@ Snapshot::Restored Snapshot::restore(Snapshot& undo) const {
                 patiently([&] { swap_database(db, dir_ / "rekordbox" / db.filename(), now); });
                 undo.db_.exec("UPDATE rekordbox SET done=1");
             } else {
-                // rekordbox has been used since. Putting the old database back would lose that work, so restore only the cues.
+                // rekordbox has been used since. Putting the old database back would lose that work, so restore only the cues and comments.
                 std::vector<RbTrackEdit> edits;
                 for (auto& q : db_.query("SELECT content_id, slot, ms, color, name FROM old_cues ORDER BY content_id")) {
-                    if (edits.empty() || edits.back().content_id != *q[0]) edits.push_back({*q[0], {}});
+                    if (edits.empty() || edits.back().content_id != *q[0]) edits.push_back({*q[0], {}, {}});
                     RbEdit e{std::stoi(*q[1]), {}};
                     if (q[2]) e.to = RbValue{std::stoll(*q[2]), q[3] && *q[3] != "0" ? std::optional<int>(std::stoi(*q[3])) : std::nullopt, q[4].value_or("")};
                     edits.back().edits.push_back(e);
                 }
+                // A comment typed since then stays.
+                if (!db_.columns("old_comments").empty())
+                    for (auto& q : db_.query("SELECT content_id, old, new FROM old_comments")) {
+                        auto it = std::find_if(edits.begin(), edits.end(), [&](auto& e) { return e.content_id == *q[0]; });
+                        if (it == edits.end()) it = edits.insert(it, RbTrackEdit{*q[0], {}, {}});
+                        it->comment = RbComment{*q[2], *q[1]};
+                    }
                 for (auto& t : undo.write_rekordbox(db, edits))
                     if (!t.error.empty()) out.problems.push_back("rekordbox track " + t.content_id + ": " + t.error);
             }

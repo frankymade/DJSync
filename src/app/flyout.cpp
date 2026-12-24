@@ -14,9 +14,9 @@ std::string App::tray_text() const {
     if (!fatal.empty()) return "DJSync cannot start";
     if (syncing()) return "DJSync is syncing";
     if (needs_user()) return "DJSync needs your attention";
-    int waiting = 0;
-    for (auto& f : folders) if (f->lib.queued) waiting += f->lib.waiting;
-    return waiting ? "DJSync: " + plural(waiting, "cue is", "cues are") + " waiting for rekordbox to close" : "DJSync";
+    Work waiting;
+    for (auto& f : folders) if (f->lib.queued) { waiting.cues += f->lib.waiting.cues; waiting.comments += f->lib.waiting.comments; }
+    return waiting.all() ? "DJSync: " + named(waiting) + (waiting.all() == 1 ? " is" : " are") + " waiting for rekordbox to close" : "DJSync";
 }
 void App::sync_libraries() { for (auto& f : folders) if (f->phase != Phase::syncing) backend->sync(f->lib.id, false, "", true); }
 
@@ -75,7 +75,8 @@ void App::update(bool visible) {
     batch_part_ = sum / float(batch_.size());
     if (busy) return;
     for (int64_t id : batch_) if (auto* f = find(id); f && f->outcome) {
-        last_sync_.cues += f->outcome->cues;
+        last_sync_.work.cues += f->outcome->work.cues;
+        last_sync_.work.comments += f->outcome->work.comments;
         last_sync_.stopped |= f->outcome->stopped;
         new_conflicts_ += f->outcome->conflicts;
     }
@@ -87,29 +88,31 @@ std::vector<App::Point> App::points() const {
     std::vector<Point> v;
     if (!fatal.empty()) { v.push_back({icon::warning, true, "DJSync cannot start", fatal}); return v; }
     std::string synced;
-    int cues = 0, waiting = 0, away = 0, open = 0;
+    const Work work = waiting_work();
+    Work waiting;
+    int away = 0, open = 0;
     const LibraryView *busy = nullptr, *gone = nullptr;
     for (auto& f : folders) {
         synced = ImMax(synced, f->lib.synced);
         if (f->phase == Phase::syncing && (!busy || f->total)) busy = f.get();
         if (f->phase == Phase::unavailable) { away++; gone = f.get(); }
-        if (f->phase == Phase::ready || f->phase == Phase::done) { cues += f->counts().cues; open += f->counts().conflicts; }
-        if (f->lib.queued) waiting += f->lib.waiting;
+        if (f->phase == Phase::ready || f->phase == Phase::done) open += f->counts().conflicts;
+        if (f->lib.queued) { waiting.cues += f->lib.waiting.cues; waiting.comments += f->lib.waiting.comments; }
     }
     const std::string last = synced.empty() ? "Not synced yet" : "Synced " + moment(synced);
     if (!started) v.push_back({icon::clock, false, "Starting", "Reading your libraries"});
     else if (folders.empty()) v.push_back({icon::folder, false, "No libraries yet", "Open DJSync to add your music folder."});
     else if (busy) v.push_back({icon::sync, false, "Syncing " + busy->lib.name, busy->stage.empty() ? "Starting" : busy->total ? busy->stage + "   " + number(busy->done) + " of " + number(busy->total) : busy->stage});
-    else if (last_sync_.stopped) v.push_back({icon::sync, false, "Stopped", last_sync_.cues ? plural(last_sync_.cues, "cue was", "cues were") + " synced." : "Nothing was changed."});
-    else if (cues) v.push_back({icon::sync, false, plural(cues, "cue", "cues") + " to sync", last});
-    else if (last_sync_.cues) v.push_back({icon::check, false, plural(last_sync_.cues, "cue", "cues") + " synced", last});
+    else if (last_sync_.stopped) v.push_back({icon::sync, false, "Stopped", last_sync_.work.all() ? named(last_sync_.work) + (last_sync_.work.all() == 1 ? " was" : " were") + " synced." : "Nothing was changed."});
+    else if (work.all()) v.push_back({icon::sync, false, named(work) + " to sync", last});
+    else if (last_sync_.work.all()) v.push_back({icon::check, false, named(last_sync_.work) + " synced", last});
     else if (away == int(folders.size())) v.push_back({icon::unlinked, false, "Nothing to sync right now", last});
-    else v.push_back({icon::check, false, waiting ? "Synced as far as possible" : "Everything is in sync", last});
+    else v.push_back({icon::check, false, waiting.all() ? "Synced as far as possible" : "Everything is in sync", last});
 
     for (auto& f : folders) if (!f->held.empty()) v.push_back({icon::warning, true, "Cues would be removed", "From " + f->held + " in " + f->lib.name + ". Nothing was changed yet.", "Review", [self, id = f->lib.id] { self->show(Page::library, id); if (auto* x = self->find(id)) self->ask_held(*x); }});
     if (!busy) for (auto& f : folders) if (f->lib.notice_warns && !f->lib.notice.empty() && f->phase != Phase::unavailable) { v.push_back({icon::warning, true, "rekordbox is not synced", f->lib.notice, "Show", [self, id = f->lib.id] { self->show(Page::library, id); }}); break; }
     if (!unseen_.text.empty()) v.push_back({icon::warning, true, unseen_.text, "", unseen_.action, [self] { auto run = self->unseen_.run; shell.show = true; if (run) run(); }});
-    if (waiting) v.push_back({icon::clock, true, plural(waiting, "cue waits", "cues wait") + " for rekordbox", "Close rekordbox and DJSync adds " + std::string(waiting == 1 ? "it." : "them.")});
+    if (waiting.all()) v.push_back({icon::clock, true, named(waiting) + (waiting.all() == 1 ? " waits" : " wait") + " for rekordbox", "Close rekordbox and DJSync adds " + std::string(waiting.all() == 1 ? "it." : "them.")});
     if (open && !busy) v.push_back({icon::warning, true, plural(open, "conflict", "conflicts"), std::string(settings.primary == Program::serato ? "Serato" : "rekordbox") + " wins unless you choose.", "Review", [self] { self->show(Page::conflicts); }});
     else if (new_conflicts_) v.push_back({icon::warning, true, plural(new_conflicts_, "conflict", "conflicts"), std::string(settings.primary == Program::serato ? "Serato" : "rekordbox") + (new_conflicts_ == 1 ? "\xE2\x80\x99s cue was used." : "\xE2\x80\x99s cues were used."), "Review", [self] { self->show(Page::conflicts); }});
     if (away && !busy) v.push_back({icon::unlinked, false, away == 1 ? gone->lib.name + " is not available" : number(away) + " folders are not available", "Is the drive connected?"});

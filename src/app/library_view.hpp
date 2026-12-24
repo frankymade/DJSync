@@ -28,6 +28,8 @@ struct Track {
     Pads serato, rekordbox;
     // One bit per pad: what the next sync writes, and pads that both programs changed.
     uint8_t to_serato = 0, to_rekordbox = 0, conflict = 0;
+    std::string comment, rekordbox_comment;
+    bool copy_comment = false; // Serato's goes to rekordbox
     State state = State::synced;
     std::string note;      // why it is blocked, in plain words
     std::string file;
@@ -42,9 +44,9 @@ struct Library {
     std::string notice;               // something about the DJ programs the user should know
     bool notice_warns = false;
     bool queued = false;              // synced, but cues for rekordbox wait until it closes
-    int waiting = 0;                  // how many cues those are
+    Work waiting;                     // what that is
 };
-struct Counts { int tracks = 0, to_sync = 0, conflicts = 0, skipped = 0, missing = 0, cues = 0; }; // `cues`: still to write
+struct Counts { int tracks = 0, to_sync = 0, conflicts = 0, skipped = 0, missing = 0; Work work; }; // `work`: still to write
 
 class LibraryView {
 public:
@@ -53,7 +55,7 @@ public:
     std::string stage;                // what is being done, while loading or syncing
     int done = 0, total = 0;
     float part = 0;                   // of all the work
-    struct Outcome { int cues = 0, conflicts = 0; bool stopped = false; };
+    struct Outcome { Work work; int conflicts = 0; bool stopped = false; };
     std::optional<Outcome> outcome;   // of the sync that just ended
     std::string held;                 // "34 tracks": the next sync would delete cues from so many, and waits for the user's yes
     Program primary = Program::serato;
@@ -103,6 +105,7 @@ private:
     void rails(ImDrawList* d, int track, float x, float w, float cy, float alpha, bool active);
     void inspector(ImRect r);
     float panel_ = 0;                 // height of the details panel on screen
+    bool says_ = false;               // the details panel has a comment to show
 };
 
 // An icon, a title, a line of text and one button in the middle of an empty area.

@@ -57,6 +57,13 @@ void fill_sample(Library& lib, int n) {
             else if (t.state == State::conflict) { t.conflict |= bit; t.to_rekordbox |= bit; }
             else if (t.state == State::pending && !(t.to_serato & bit)) t.to_rekordbox |= bit;
         }
+        // Notes for the next mix: in both, only in Serato so far, or another one typed in rekordbox.
+        if (i % 7 == 3 && t.state != State::blocked) {
+            t.comment = "into " + std::string(first[i % 5].title);
+            if (t.state != State::missing) t.rekordbox_comment = i % 21 == 3 ? "" : i % 42 == 10 ? "warm up only" : t.comment;
+            t.copy_comment = t.state != State::missing && t.rekordbox_comment.empty();
+            if (t.copy_comment && t.state == State::synced) t.state = State::pending;
+        }
         t.file = "D:\\Music\\House\\" + std::to_string(i) + ".mp3";
         lib.tracks.push_back(std::move(t));
     }
@@ -104,8 +111,8 @@ void SampleBackend::fill_lists() {
         r.winner = Program(n % 3 == 1);
         app_.conflicts.push_back(r);
     }
-    const HistoryRow h[] = {{"a", "House", ago(2), 3, 12, 1, 0, false, true}, {"b", "House", ago(3), 14, 1, 0, 0, true, true}, {"c", "Techno and other long nights out", ago(5), 0, 1, 0, 2, false, true},
-        {"d", "House", ago(27), 1, 0, 0, 0, false, true}, {"e", "House", ago(30), 41, 1208, 12, 19, false, true}, {"f", "Weddings", ago(24 * 9), 0, 64, 0, 0, false, true}, {"g", "Weddings", ago(24 * 400), 12, 0, 0, 0, false, false}};
+    const HistoryRow h[] = {{"a", "House", ago(2), 3, 12, 1, 0, false, true, 5}, {"b", "House", ago(3), 14, 1, 0, 0, true, true}, {"c", "Techno and other long nights out", ago(5), 0, 1, 0, 2, false, true},
+        {"d", "House", ago(27), 1, 0, 0, 0, false, true}, {"e", "House", ago(30), 41, 1208, 12, 19, false, true}, {"f", "Weddings", ago(24 * 9), 0, 0, 0, 0, false, true, 64}, {"g", "Weddings", ago(24 * 400), 12, 0, 0, 0, false, false}};
     app_.history.assign(std::begin(h), std::end(h));
 }
 void SampleBackend::fill_preview(App& a) {
@@ -122,6 +129,7 @@ void SampleBackend::fill_preview(App& a) {
         p.add(name, t, Program::serato);
         if (t.state == State::blocked || t.state == State::missing) continue;
         for (int k = 0; k < 8; k++) { p.to_serato += t.to_serato >> k & 1; p.to_rekordbox += t.to_rekordbox >> k & 1; }
+        p.comments += t.copy_comment;
     }
     p.sort();
 }
@@ -142,6 +150,8 @@ void SampleBackend::sync(int64_t folder, bool, const std::string&, bool) {
         if (t.state != State::pending && t.state != State::conflict) continue;
         for (size_t p = 0; p < 8; p++) { if (t.to_serato >> p & 1) t.serato[p] = t.rekordbox[p]; else if (t.to_rekordbox >> p & 1) t.rekordbox[p] = t.serato[p]; }
         t.to_serato = t.to_rekordbox = t.conflict = 0;
+        if (t.copy_comment) t.rekordbox_comment = t.comment;
+        t.copy_comment = false;
         t.state = State::synced;
         r.queue.push_back(std::move(t));
     }

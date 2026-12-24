@@ -93,9 +93,11 @@ std::vector<std::string> Db::columns(const std::string& table) const {
 std::vector<RbTrack> read_tracks(const Db& db) {
     std::vector<RbTrack> out;
     std::map<std::string, size_t> at;
-    for (auto& r : db.query("SELECT ID, FolderPath, Title FROM djmdContent WHERE rb_local_deleted = 0")) {
+    const auto have = db.columns("djmdContent");
+    const std::string comment = std::find(have.begin(), have.end(), "Commnt") != have.end() ? "Commnt" : "NULL";
+    for (auto& r : db.query("SELECT ID, FolderPath, Title, " + comment + " FROM djmdContent WHERE rb_local_deleted = 0")) {
         at[r[0].value_or("")] = out.size();
-        out.push_back({r[0].value_or(""), r[1].value_or(""), r[2].value_or(""), {}});
+        out.push_back({r[0].value_or(""), r[1].value_or(""), r[2].value_or(""), r[3].value_or(""), {}});
     }
     auto num = [](const std::optional<std::string>& s, int64_t d) { return s && !s->empty() ? std::stoll(*s) : d; };
     for (auto& r : db.query("SELECT ID, ContentID, InMsec, OutMsec, Kind, Color, ColorTableIndex, Comment FROM djmdCue "

@@ -60,6 +60,7 @@ std::vector<LibTrack> SeratoProvider::read(const std::vector<fs::path>& files) {
             SeratoTags s = read_serato_tags(f);
             t.title = s.title;
             t.artist = s.artist;
+            t.comment = s.comment;
             t.seconds = s.seconds;
             if (s.container == "mp3")
                 try {
@@ -147,6 +148,7 @@ std::vector<LibTrack> RekordboxProvider::read(const std::vector<fs::path>& files
         else if (it->second.size() > 1) t.problem = "in the rekordbox collection twice";
         else {
             t.id = it->second[0].id;
+            t.comment = it->second[0].comment;
             for (auto& c : it->second[0].cues)
                 if (auto s = c.slot()) t.cues.push_back({*s, int32_t(c.in_ms), rekordbox_rgb(c.color_table), c.comment, c.out_ms != -1});
         }
@@ -168,7 +170,7 @@ std::vector<LibResult> RekordboxProvider::write(Snapshot& snap, const std::vecto
         out.push_back({e.file, false, {}});
         auto it = ids.find(path_key(e.file));
         if (it == ids.end() || it->second.size() != 1) { out.back().error = it == ids.end() ? kNotInCollection : std::string("in the rekordbox collection twice"); continue; }
-        RbTrackEdit t{it->second[0].id, {}};
+        RbTrackEdit t{it->second[0].id, {}, e.comment};
         for (auto& c : e.edits) {
             RbEdit r{c.slot, {}};
             if (c.to) r.to = RbValue{c.to->ms, nearest_rekordbox_color(c.to->rgb), c.to->name};
@@ -181,7 +183,7 @@ std::vector<LibResult> RekordboxProvider::write(Snapshot& snap, const std::vecto
     }
     if (work.empty()) return out;
     auto done = snap.write_rekordbox(db_, work, tick);
-    for (size_t i = 0; i < done.size(); i++) { out[at[i]].changed = done[i].changed > 0; out[at[i]].error = done[i].error; }
+    for (size_t i = 0; i < done.size(); i++) { out[at[i]].changed = done[i].any(); out[at[i]].error = done[i].error; }
     return out;
 }
 

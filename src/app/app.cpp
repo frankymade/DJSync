@@ -57,12 +57,12 @@ void App::toast(const std::string& s, const char* action, std::function<void()> 
     toast_ = s; toast_action_ = action; toast_run_ = std::move(run); toast_until_ = anim::now() + time::toast;
 }
 
-int App::waiting_cues() const {
-    int n = 0;
-    for (auto& f : folders) if (f->phase == Phase::ready || f->phase == Phase::done) n += f->counts().cues;
+Work App::waiting_work() const {
+    Work n;
+    for (auto& f : folders) if (f->phase == Phase::ready || f->phase == Phase::done) { n.cues += f->counts().work.cues; n.comments += f->counts().work.comments; }
     return n;
 }
-void App::sync_all() { for (auto& f : folders) if ((f->phase == Phase::ready || f->phase == Phase::done) && f->counts().cues) backend->sync(f->lib.id, false, ""); }
+void App::sync_all() { for (auto& f : folders) if ((f->phase == Phase::ready || f->phase == Phase::done) && f->counts().work.all()) backend->sync(f->lib.id, false, ""); }
 
 void App::title_bar(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();

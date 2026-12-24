@@ -43,8 +43,10 @@ Bytes unsync(View v) {
     return o;
 }
 
-// Text for the screen: valid UTF-8, one line, no padding. Bytes that are not UTF-8 are read as Latin-1.
-std::string shown(std::string s) {
+} // namespace
+
+// Bytes that are not UTF-8 are read as Latin-1.
+std::string one_line(std::string s) {
     s.resize(std::min(s.find('\0'), s.size()));
     bool ok = true;
     for (size_t i = 0; i < s.size() && ok;) {
@@ -64,6 +66,10 @@ std::string shown(std::string s) {
     while (!o.empty() && o.back() == ' ') o.pop_back();
     return o.substr(std::min(o.find_first_not_of(' '), o.size()));
 }
+
+namespace {
+
+std::string shown(std::string s) { return one_line(std::move(s)); }
 // An ID3 text frame: an encoding byte, then the text.
 std::string id3_shown(View f) {
     if (f.empty()) return {};
@@ -146,7 +152,7 @@ void parse_id3(View tag, SeratoTags& t) {
         }
         View f = r.take(n);
         const std::string id = fourcc(h);
-        if (id != "GEOB" && id != "TIT2" && id != "TPE1") continue;
+        if (id != "GEOB" && id != "TIT2" && id != "TPE1" && id != "COMM") continue;
         uint8_t ff = h[9];
         bool packed = ver == 4 ? (ff & 0x0C) != 0 : (ff & 0xC0) != 0;
         if (packed && id != "GEOB") continue;
@@ -157,6 +163,20 @@ void parse_id3(View tag, SeratoTags& t) {
             if (ff & 0x40) f = f.subspan(1);
             if (ff & 0x01) f = f.subspan(4);
             if (ff & 0x02) { fixed = unsync(f); f = fixed; }
+        }
+        if (id == "COMM") {
+            // Encoding, language, label, text. Serato shows only the comment without a label; iTunes and converters keep notes of their own under one.
+            try {
+                Reader c(f);
+                const uint8_t enc = c.u8();
+                c.take(3);
+                if (!id3_text(c, enc).empty()) continue;
+                Bytes text{enc};
+                View v = c.take(c.left());
+                text.insert(text.end(), v.begin(), v.end());
+                first(t.comment, id3_shown(text));
+            } catch (const FormatError&) {} // a damaged comment is no reason to leave the cues out
+            continue;
         }
         if (id != "GEOB") { first(id == "TIT2" ? t.title : t.artist, id3_shown(f)); continue; }
         Reader g(f);
@@ -205,6 +225,7 @@ void parse_flac(File& f, uint64_t at, SeratoTags& t) {
             Bytes b = f.read(at, n);
             Reader r(b);
             r.take(r.le32());
+            std::optional<std::string> description, comment; // Serato shows the first one, if the file has it
             for (uint32_t i = r.le32(); i; i--) {
                 View c = r.take(r.le32());
                 std::string_view s(reinterpret_cast<const char*>(c.data()), c.size());
@@ -214,8 +235,11 @@ void parse_flac(File& f, uint64_t at, SeratoTags& t) {
                 std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
                 if (key == "TITLE") first(t.title, shown(std::string(s.substr(eq + 1))));
                 if (key == "ARTIST") first(t.artist, shown(std::string(s.substr(eq + 1))));
+                if (key == "DESCRIPTION" && !description) description = s.substr(eq + 1);
+                if (key == "COMMENT" && !comment) comment = s.substr(eq + 1);
                 if (key.rfind("SERATO_", 0) == 0) store_wrapped(t, key, s.substr(eq + 1));
             }
+            first(t.comment, shown(description ? *description : comment.value_or("")));
         }
         at += n;
     }
@@ -242,9 +266,9 @@ void parse_mp4(File& f, uint64_t at, uint64_t end, SeratoTags& t) {
             const uint64_t units = wide ? m.be64() : m.be32();
             if (scale) length(t, double(units) / scale);
         }
-        else if ((type == "\xA9nam" || type == "\xA9" "ART") && n - head >= 16 && n - head < 65536) {
+        else if ((type == "\xA9nam" || type == "\xA9" "ART" || type == "\xA9" "cmt") && n - head >= 16 && n - head < 65536) {
             Bytes b = f.read(at + head, n - head);
-            if (fourcc(View(b).subspan(4)) == "data") first(type == "\xA9nam" ? t.title : t.artist, shown(std::string(b.begin() + 16, b.end())));
+            if (fourcc(View(b).subspan(4)) == "data") first(type == "\xA9nam" ? t.title : type == "\xA9" "cmt" ? t.comment : t.artist, shown(std::string(b.begin() + 16, b.end())));
         }
         else if (type == "----") {
             Bytes b = f.read(at + head, n - head);

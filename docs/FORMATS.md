@@ -90,6 +90,14 @@ Read only, to find the library and suggest music folders. DJSync never writes to
 - Some indexes need a collation that only Serato has, so queries use `NOT INDEXED`.
 - **Confirmed.** The older `database V2` in `Music\_Serato_` is a list of blocks (four letters, big-endian length). Each `otrk` holds a `pfil`: the path without the drive, UTF-16 big-endian.
 
+### Comments
+
+DJSync only reads them. It never writes a comment to a music file.
+
+- **Confirmed.** Serato shows the ID3 `COMM` frame without a label (its short description is empty), the M4A atom `©cmt`, and in FLAC the field `DESCRIPTION`, or `COMMENT` if there is no `DESCRIPTION`. Read this way, the comments of 855 files all matched `asset.comments` in Serato's library, 121 of them with a text.
+- `COMM` frames with a label are notes of iTunes (`iTunNORM`, `iTunSMPB`) and of converters. Serato's library does not have them.
+- WAV and AIFF use the same `COMM` frame in their ID3 chunk. None of the checked files had a comment there.
+
 ## rekordbox 6.8.5
 
 ### Opening the database
@@ -152,6 +160,10 @@ FLAC positions were computed for 45 real files and checked against the frame hea
 ### Counters
 
 After one added cue, `djmdContent.rb_local_usn` was 4264 and `contentCue.rb_local_usn` was 4265, so the track row was numbered first. **Confirmed** by the edit test: the track row takes the next number, `contentCue` the one after, and `agentRegistry.localUpdateCount` ends at least as high as the last number used. Some edits skip a number. `usn` stays NULL on new rows, and cue rows never get an `rb_local_usn`.
+
+### Comments
+
+**Confirmed**, by typing one in rekordbox and comparing the library before and after. `djmdContent.Commnt` (spelled that way) goes from an empty text to the comment. `TrackInfoUpdated`, a number stored as text, goes up by 1. `localUpdateCount` goes up by 2 and `rb_local_usn` of the track gets that last number. `updated_at` is set. `CueUpdated`, `contentCue` and the music file stay as they were. DJSync writes the same five values.
 
 ## Timing
 

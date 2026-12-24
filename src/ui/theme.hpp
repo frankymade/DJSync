@@ -30,7 +30,7 @@ constexpr float line = 20;                                                     /
 constexpr float pair = 10;                                                     // two lines around one middle: each this far from it
 constexpr float column = 960;                                                  // pages without a cue strip do not get wider than this
 constexpr float title_bar = 48, caption_w = 46, control = 36, control_pad = 14;
-constexpr float header = 88, toolbar = 52, list_head = 40, row = 52, inspector = 180;
+constexpr float header = 88, toolbar = 52, list_head = 40, row = 52, inspector = 180, inspector_comment = 28;
 constexpr float col_title_min = 236, col_title_max = 420, col_title_share = 0.25f, col_length = 56, col_status = 172, status_icon = 24;
 constexpr float rail_gap = 20, rail_h = 2, cue_w = 4, cue_h = 12, cue_reach = 6, pad_badge = 20, pad_label_w = 76;
 constexpr float scrollbar = 6, scrollbar_edge = 3, scrollbar_min = 32;
@@ -38,7 +38,7 @@ constexpr float icon = 16, icon_small = 14, hairline = 1, focus_ring = 2;
 constexpr float segment_in = 3;                 // between a group of choices and the plate on the chosen one
 constexpr float hello_at[] = {0.02f, 0.21f, 0.46f, 0.63f, 0.88f};
 constexpr float dialog_from = 0.96f;            // a dialog grows from this part of its size
-constexpr float search_w = 280, search_left = 38, search_right = 34, search_icon = 20, search_share = 0.3f, sync_w = 168, tooltip_h = 30, notice = 44, progress_up = 9, ghost = 0.25f, nav_pad = 12, nav_h = 32, rise = 8;
+constexpr float search_w = 280, search_left = 38, search_right = 34, search_icon = 20, search_share = 0.3f, sync_w = 184, tooltip_h = 30, notice = 44, progress_up = 9, ghost = 0.25f, nav_pad = 12, nav_h = 32, rise = 8;
 constexpr float title_up = 13, title_down = 15;                                // a page title and the line under it, from the middle of the header
 constexpr float button_min = 88, caption_icon = 10, brand_x = 21, badge_gap = 6, icon_big = 24;
 constexpr float toggle_w = 40, toggle_h = 22, knob = 16;
@@ -46,7 +46,7 @@ constexpr float menu_w = 216, menu_row = 36, menu_pad = 6;
 constexpr float dialog_w = 440, dialog_pad = 24, toast_h = 44, toast_up = 24, toast_max = 640;
 constexpr float folder_row = 92, folder_gap = 12, setting_row = 72, stat = 96, small_row = 40, change_row = 64, section = 44, footer = 72;
 constexpr float col_pad = 48, col_cue = 190, col_state = 250, pair_big = 10, col_use = 168, col_button = 104, chip = 10;
-constexpr float pads_top = 34, pads_name = 64, pads_serato = 106, pads_rekordbox = 134; // lines of the pad table, from its top
+constexpr float pads_top = 34, pads_name = 64, pads_serato = 106, pads_rekordbox = 134, pads_comment = 162; // lines of the pad table, from its top
 constexpr float bone = 8, bone_short = 30, bone_long = 84;                           // placeholders while loading
 constexpr float tooltip_w = 380;
 constexpr float flyout_w = 360, flyout_h = 520, flyout_edge = 12, flyout_shadow = 12, flyout_rise = 10, flyout_most = 4; // the small window above the tray

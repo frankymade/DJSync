@@ -2,6 +2,11 @@
 
 Each version has a part here. Its text becomes the page that **What's new** opens in DJSync.
 
+## 0.1.4
+
+- Comments from Serato now go to rekordbox in the same sync, with the same backup and undo. A comment you typed in rekordbox yourself is never replaced.
+- The details of a track show its comment, and whether it goes to rekordbox.
+
 ## 0.1.3
 
 - The review before a sync is easier to follow: each tab says what it means, songs you have to add to rekordbox first are named that way, and the ones with cues are at the top.

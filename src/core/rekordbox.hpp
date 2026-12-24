@@ -46,7 +46,7 @@ struct RbCue {
 };
 
 struct RbTrack {
-    std::string id, path, title;
+    std::string id, path, title, comment;
     std::vector<RbCue> cues;
 };
 
@@ -67,14 +67,18 @@ struct RbEdit {
     int slot = 0;
     std::optional<RbValue> to;        // empty means delete
 };
+struct RbComment { std::string was, to; }; // left alone if it no longer is `was`
 struct RbTrackEdit {
     std::string content_id;
     std::vector<RbEdit> edits;
+    std::optional<RbComment> comment;
 };
 struct RbResult {
     std::string content_id;
-    int changed = 0;
+    int changed = 0;                  // cues
     std::string error;                // set when this track was skipped; the others still go through
+    bool comment = false;             // it was written
+    bool any() const { return changed > 0 || comment; }
 };
 
 using Tick = std::function<bool(size_t done)>; // called after each track; false abandons the write

@@ -110,7 +110,7 @@ fs::path make_db(const fs::path& dir, const char* extra = "") {
         "OutMpegFrame INTEGER, OutMpegAbs INTEGER, Kind INTEGER, Color INTEGER, ColorTableIndex INTEGER, ActiveLoop INTEGER, Comment VARCHAR, BeatLoopSize INTEGER, CueMicrosec INTEGER, InPointSeekInfo VARCHAR, "
         "OutPointSeekInfo VARCHAR, ContentUUID VARCHAR, UUID VARCHAR, " + tail + ";"
         "CREATE TABLE contentCue (ID VARCHAR PRIMARY KEY, ContentID VARCHAR, Cues TEXT, rb_cue_count INTEGER, UUID VARCHAR, " + tail + ";"
-        "CREATE TABLE djmdContent (ID VARCHAR PRIMARY KEY, FolderPath VARCHAR, Title VARCHAR, FileType INTEGER, SampleRate INTEGER, CueUpdated VARCHAR, UUID VARCHAR, " + tail + ";"
+        "CREATE TABLE djmdContent (ID VARCHAR PRIMARY KEY, FolderPath VARCHAR, Title VARCHAR, FileType INTEGER, SampleRate INTEGER, CueUpdated VARCHAR, UUID VARCHAR, Commnt TEXT DEFAULT '', TrackInfoUpdated VARCHAR DEFAULT '2', " + tail + ";"
         "CREATE INDEX i1 ON djmdCue (ContentID, rb_local_deleted); CREATE INDEX i2 ON contentCue (ContentID);" // as in the real one
         "CREATE TABLE djmdProperty (DBID VARCHAR, DBVersion VARCHAR); INSERT INTO djmdProperty VALUES ('1','6000');"
         "CREATE TABLE agentRegistry (registry_id VARCHAR PRIMARY KEY, int_1 BIGINT); INSERT INTO agentRegistry VALUES ('localUpdateCount', 100);"

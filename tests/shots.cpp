@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     auto world = [](Stage& s) {
         auto& b = s.backend.add("Techno and other long nights out, the complete collection of everything", "E:\\Archive\\Very long folder names\\That go on and on\\And on\\Until nobody can read them\\Techno", 0);
         auto& c = s.backend.add("Weddings", "D:\\Music\\Weddings", 90);
-        for (auto& t : c.lib.tracks) { t.rekordbox = t.serato; t.to_serato = t.to_rekordbox = t.conflict = 0; t.state = State::synced; }
+        for (auto& t : c.lib.tracks) { t.rekordbox = t.serato; t.to_serato = t.to_rekordbox = t.conflict = 0; t.copy_comment = false; t.state = State::synced; }
         c.changed();
         b.phase = Phase::unavailable;
         s.backend.fill_lists();
@@ -168,10 +168,13 @@ int main(int argc, char** argv) {
         shot(p + "done", 1280, 840, k, 1248, [&](Stage& s) { settle(s); s.view.on_sync(); s.run(12); });
         shot(p + "conflict", 1280, 840, k, 1248, pick(State::conflict));
         shot(p + "skipped", 1280, 840, k, 1248, [&](Stage& s) { for (auto& t : s.view.lib.tracks) t.can_start_fresh = true; pick(State::blocked)(s); });
+        for (auto [n, i] : {std::pair{"goes", 3}, {"kept", 10}, {"same", 17}}) shot(p + "comment-" + n, 1280, 840, k, 1248, [&, i](Stage& s) { s.view.select(i, false); settle(s); });
+        shot(p + "comment-long", 960, 620, k, 1248, [&](Stage& s) { auto& t = s.view.lib.tracks[2]; t.comment = "transition cue into the vocal of the next one, low pass filter broke here, try it with the drums of the one before it and then some"; t.copy_comment = true; t.serato = s.view.lib.tracks[0].serato; s.view.select(2, false); settle(s); });
+        shot(p + "comment-long-kept", 960, 620, k, 1248, [&](Stage& s) { auto& t = s.view.lib.tracks[10]; t.comment = t.rekordbox_comment + " " + t.rekordbox_comment + " and a lot more of that"; t.rekordbox_comment = "transition cue into the vocal of the next one, low pass filter broke here, try it with the drums of the one before it"; s.view.select(10, false); settle(s); s.mouse(560, 574); s.run(1); });
         shot(p + "loading", 1280, 840, k, 1248, [&](Stage& s) { s.view.phase = Phase::loading; s.view.stage = "Reading Serato cues"; s.view.done = 512; s.view.total = 1248; s.view.part = 0.41f; settle(s); });
         shot(p + "empty", 1280, 840, k, 0, settle);
         shot(p + "unavailable", 1280, 840, k, 1248, [&](Stage& s) { s.view.phase = Phase::unavailable; settle(s); });
-        shot(p + "rekordbox-open", 1280, 840, k, 1248, [&](Stage& s) { s.view.lib.notice = "rekordbox is open. You can sync now. DJSync adds the cues to rekordbox when you close it."; for (auto& t : s.view.lib.tracks) if (t.state == State::pending && !t.to_serato) t.state = State::waiting; s.view.changed(); settle(s); });
+        shot(p + "rekordbox-open", 1280, 840, k, 1248, [&](Stage& s) { s.view.lib.notice = "rekordbox is open. You can sync now. DJSync adds the changes to rekordbox when you close it."; for (auto& t : s.view.lib.tracks) if (t.state == State::pending && !t.to_serato) t.state = State::waiting; s.view.changed(); settle(s); });
         shot(p + "no-results", 1280, 840, k, 1248, [&](Stage& s) { settle(s); s.click(1100, 162); ImGui::GetIO().AddInputCharactersUTF8("gypsy jungle"); settle(s); });
         shot(p + "smallest", 960, 620, k, 1248, chosen);
         shot(p + "small-skipped", 960, 620, k, 1248, [&](Stage& s) { for (auto& t : s.view.lib.tracks) if (t.state == State::blocked) { t.can_start_fresh = true; t.note = explain("only the older Serato cue tag is present"); } pick(State::blocked)(s); s.app.toast("Tried again. The problem is still there."); s.run(0.6f); });
@@ -194,7 +197,7 @@ int main(int argc, char** argv) {
         shot(p + "setup-reading", 1280, 840, k, 0, one([](Stage& s) { auto& p = s.app.setup; p.step = Preview::reading; p.folder = "D:\\Music\\House"; p.stage = "Reading Serato cues"; p.done = 512; p.total = 1248; p.part = 0.41f; }));
         shot(p + "setup-preview", 1280, 840, k, 0, one([](Stage& s) { s.backend.fill_preview(s.app); }));
         for (int tab : {1, 2, 3}) shot(p + "setup-tab-" + std::to_string(tab), 1280, 840, k, 0, one([tab](Stage& s) { s.backend.fill_preview(s.app); s.run(0.5f); s.app.show_setup_list(tab); }));
-        for (int tab : {0, 2}) shot(p + "setup-none-" + std::to_string(tab), 1280, 840, k, 0, one([tab](Stage& s) { s.backend.fill_preview(s.app); auto& p = s.app.setup; p.lists[tab].clear(); if (!tab) { p.to_serato = p.to_rekordbox = 0; p.lists[1].clear(); } s.run(0.5f); s.app.show_setup_list(tab); }));
+        for (int tab : {0, 2}) shot(p + "setup-none-" + std::to_string(tab), 1280, 840, k, 0, one([tab](Stage& s) { s.backend.fill_preview(s.app); auto& p = s.app.setup; p.lists[tab].clear(); if (!tab) { p.to_serato = p.to_rekordbox = p.comments = 0; p.lists[1].clear(); } s.run(0.5f); s.app.show_setup_list(tab); }));
         shot(p + "small-tab", 960, 620, k, 0, one([](Stage& s) { s.backend.fill_preview(s.app); auto& l = s.app.setup.lists; while (l[2].size() < 10394) l[2].push_back(l[2][0]); while (l[1].size() < 1000) l[1].push_back(l[1][0]); while (l[3].size() < 1000) l[3].push_back(l[3][0]); s.run(0.5f); s.app.show_setup_list(2); }));
         shot(p + "setup-failed", 1280, 840, k, 0, setup([](Stage& s) { s.app.setup.step = Preview::failed; s.app.setup.folder = "D:\\Music\\House"; s.app.setup.problem = "this folder is already part of D:\\Music"; }));
         shot(p + "conflicts", 1280, 840, k, 1248, page(Page::conflicts));
@@ -233,7 +236,7 @@ int main(int argc, char** argv) {
     auto tidy = [](Stage& s) {
         auto& b = s.backend.add("Techno", "D:\\Music\\Techno", 634);
         auto& c = s.backend.add("Weddings", "D:\\Music\\Weddings", 90);
-        for (auto* v : {&b, &c}) { for (auto& t : v->lib.tracks) { t.rekordbox = t.serato; t.to_serato = t.to_rekordbox = t.conflict = 0; t.state = State::synced; } v->changed(); }
+        for (auto* v : {&b, &c}) { for (auto& t : v->lib.tracks) { t.rekordbox = t.serato; t.to_serato = t.to_rekordbox = t.conflict = 0; t.copy_comment = false; t.state = State::synced; } v->changed(); }
         s.backend.fill_lists();
         for (auto& h : s.app.history) if (h.folder.size() > 12) h.folder = "Techno";
         for (auto& t : s.view.lib.tracks) if (t.title.size() > 80) { t.title = "Last Train Home (Tomas Reyl Remix)"; t.artist = "Nora Falk"; }
@@ -246,7 +249,7 @@ int main(int argc, char** argv) {
         const auto start = [&](Page pg, auto&& more) { return [&, pg, more](Stage& s) { s.app.go(pg, false); s.app.folders.clear(); more(s); s.run(1.5f); }; };
         shot(p + "library", 1120, 720, k, 1248, [&](Stage& s) { tidy(s); s.app.conflicts.clear(); chosen(s); });
         shot(p + "syncing", 1120, 640, k, 1248, [&](Stage& s) { tidy(s); s.app.conflicts.clear(); settle(s); s.view.on_sync(); s.run(1.2f); });
-        shot(p + "waiting", 1120, 640, k, 1248, [&](Stage& s) { tidy(s); s.app.conflicts.clear(); s.view.lib.notice = "rekordbox is open. You can sync now. DJSync adds the cues to rekordbox when you close it."; for (auto& t : s.view.lib.tracks) if (t.state == State::pending && !t.to_serato) t.state = State::waiting; s.view.changed(); settle(s); });
+        shot(p + "waiting", 1120, 640, k, 1248, [&](Stage& s) { tidy(s); s.app.conflicts.clear(); s.view.lib.notice = "rekordbox is open. You can sync now. DJSync adds the changes to rekordbox when you close it."; for (auto& t : s.view.lib.tracks) if (t.state == State::pending && !t.to_serato) t.state = State::waiting; s.view.changed(); settle(s); });
         shot(p + "libraries", 1120, 640, k, 1248, on(Page::libraries));
         shot(p + "conflicts", 1120, 640, k, 1248, on(Page::conflicts));
         shot(p + "history", 1120, 640, k, 1248, on(Page::history));
@@ -275,16 +278,16 @@ int main(int argc, char** argv) {
                 settle(s);
             });
         };
-        auto quiet = [](Stage& s) { for (auto& t : s.view.lib.tracks) { t.to_serato = t.to_rekordbox = t.conflict = 0; t.state = State::synced; } s.view.changed(); s.view.phase = Phase::done; };
+        auto quiet = [](Stage& s) { for (auto& t : s.view.lib.tracks) { t.to_serato = t.to_rekordbox = t.conflict = 0; t.copy_comment = false; t.state = State::synced; } s.view.changed(); s.view.phase = Phase::done; };
         tray("menu", Popup::menu, 90, [&](Stage& s) { quiet(s); s.app.starts_with_windows = true; s.mouse(60, 60); });
         tray("synced", Popup::flyout, 90, quiet);
         tray("to-sync", Popup::flyout, 1248, [](Stage&) {});
         tray("syncing", Popup::flyout, 1248, [&](Stage& s) { settle(s); s.view.on_sync(); });
         tray("update", Popup::flyout, 90, [&](Stage& s) { quiet(s); s.app.offer_update("0.2.0"); });
         tray("none", Popup::flyout, 0, [](Stage& s) { s.app.folders.clear(); });
-        tray("waiting", Popup::flyout, 90, [&](Stage& s) { quiet(s); s.view.lib.queued = true; s.view.lib.waiting = 6; });
+        tray("waiting", Popup::flyout, 90, [&](Stage& s) { quiet(s); s.view.lib.queued = true; s.view.lib.waiting = {6, 0}; });
         tray("fatal", Popup::flyout, 0, [](Stage& s) { s.app.fatal = "This data was saved by a newer version of DJSync."; });
-        tray("everything", Popup::flyout, 1248, [&](Stage& s) { world(s); s.view.held = "34 tracks"; s.view.lib.queued = true; s.view.lib.waiting = 12; s.view.lib.notice = "This rekordbox library has a layout that DJSync does not know. It is only read, never changed."; s.view.lib.notice_warns = true; s.app.toast("2 tracks could not be written.", "Show"); });
+        tray("everything", Popup::flyout, 1248, [&](Stage& s) { world(s); s.view.held = "34 tracks"; s.view.lib.queued = true; s.view.lib.waiting = {12, 3}; s.view.lib.notice = "This rekordbox library has a layout that DJSync does not know. It is only read, never changed."; s.view.lib.notice_warns = true; s.app.toast("2 tracks could not be written.", "Show"); });
     }
     for (int i = 0; i < 5; i++) shot("about-in-" + std::to_string(i), 1280, 840, 1, 1248, [&](Stage& s) { world(s); s.app.go(Page::libraries, false); settle(s); s.click(60, 24); s.run(0.04f + 0.07f * float(i)); });
     for (int n : {1, 2, 3, 4}) shot("about-focus-" + std::to_string(n), 1280, 840, 1, 1248, [&](Stage& s) { page(Page::libraries)(s); s.click(60, 24); s.run(0.6f); for (int i = 0; i < n; i++) s.press(ImGuiKey_Tab); s.run(0.3f); });

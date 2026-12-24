@@ -12,6 +12,7 @@ static int bits(uint8_t v) { int n = 0; for (; v; v &= uint8_t(v - 1)) n++; retu
 static bool same(const std::optional<Cue>& a, const std::optional<Cue>& b) { return a.has_value() == b.has_value() && (!a || (ImFabs(a->at - b->at) < 0.05f && a->name == b->name)); }
 std::string changes(const Track& t) {
     const int s = bits(t.to_serato), r = bits(t.to_rekordbox);
+    if (!s && !r) return "Comment";
     if (s && r) return std::to_string(r) + " to rekordbox, " + std::to_string(s) + " to Serato";
     return s ? std::to_string(s) + " to Serato" : std::to_string(r) + " to rekordbox";
 }
@@ -39,7 +40,9 @@ void LibraryView::recount() {
     for (auto& t : lib.tracks) {
         count_.tracks++;
         if (t.state == State::missing || t.state == State::blocked) { count_.skipped++; count_.missing += t.state == State::missing; continue; }
-        count_.cues += bits(t.to_serato) + (lib.queued && t.state == State::waiting ? 0 : bits(t.to_rekordbox));
+        const bool later = lib.queued && t.state == State::waiting;
+        count_.work.cues += bits(t.to_serato) + (later ? 0 : bits(t.to_rekordbox));
+        count_.work.comments += t.copy_comment && !later;
         count_.to_sync += t.state == State::pending || t.state == State::waiting;
         count_.conflicts += t.state == State::conflict;
     }
@@ -156,8 +159,14 @@ void LibraryView::draw(ImRect a) {
 
     const bool inspect = selected_ >= 0 && phase != Phase::loading && phase != Phase::unavailable;
     const float up = anim::spring(ImHashStr("inspector"), inspect ? 1.0f : 0.0f, time::segment);
-    ImRect in(a.Min.x, a.Max.y - ImFloor(px(size::inspector) * up), a.Max.x, a.Max.y);
-    in.Max.y = in.Min.y + px(size::inspector);
+    // One line more for a comment.
+    const bool says = inspect && !(lib.tracks[size_t(selected_)].comment.empty() && lib.tracks[size_t(selected_)].rekordbox_comment.empty());
+    const ImGuiID line = ImHashStr("inspector comment");
+    if (inspect) says_ = says; // stays while the panel closes
+    if (up <= 0.01f) anim::jump(line, says_ ? 1.0f : 0.0f);
+    const float tall = ImFloor(px(size::inspector) + px(size::inspector_comment) * anim::spring(line, says_ ? 1.0f : 0.0f, time::change));
+    ImRect in(a.Min.x, a.Max.y - ImFloor(tall * up), a.Max.x, a.Max.y);
+    in.Max.y = in.Min.y + tall;
     panel_ = a.Max.y - in.Min.y;
     ImRect body(a.Min.x, r.Max.y, a.Max.x, ImMin(in.Min.y, a.Max.y));
     if (phase == Phase::unavailable)
@@ -167,7 +176,7 @@ void LibraryView::draw(ImRect a) {
     else if (phase != Phase::loading && shown_.empty()) {
         const bool searching = query_[0] != 0;
         const char* none = filter_ == 1 ? "Every track is in sync" : filter_ == 2 ? "No conflicts" : "Nothing was skipped";
-        const char* why = filter_ == 1 ? "Cues you change in either program will show up here." : filter_ == 2 ? "You have not changed the same cue in both programs." : "DJSync can sync every track in this folder.";
+        const char* why = filter_ == 1 ? "Cues you change in either program, and new Serato comments, will show up here." : filter_ == 2 ? "You have not changed the same cue in both programs." : "DJSync can sync every track in this folder.";
         message(body, searching ? icon::search : icon::check, searching ? "No tracks found" : none, searching ? "Nothing here matches your search." : why, searching ? "Clear search" : nullptr, [&] { query_[0] = 0; refilter(false); });
     } else list(body);
     if (up > 0.01f && selected_ >= 0) { d->PushClipRect(in.Min, a.Max, true); inspector(in); d->PopClipRect(); }
@@ -201,8 +210,8 @@ void LibraryView::header(ImRect r) {
     progress_line(ImGui::GetID("busy"), r.Min.x + page, end, r.Max.y - px(size::progress_up), busy, part);
     if (phase == Phase::syncing) { if (button("sync", sync, "Stop", nullptr, Look::quiet) && on_stop) on_stop(); }
     else {
-        const bool can = phase == Phase::ready || phase == Phase::done, some = can && count_.cues;
-        std::string label = some ? "Sync " + plural(count_.cues, "cue", "cues") : "Sync";
+        const bool can = phase == Phase::ready || phase == Phase::done, some = can && count_.work.all();
+        std::string label = some ? "Sync " + named(count_.work) : "Sync";
         if (button("sync", sync, label.c_str(), icon::sync, some ? Look::primary : Look::quiet, can && !lib.tracks.empty()) && on_sync) on_sync();
     }
 }
@@ -431,7 +440,7 @@ void LibraryView::inspector(ImRect r) {
     std::string line;
     switch (t.state) {
     case State::synced: line = "Both programs have the same cues."; break;
-    case State::pending: line = "Ready to sync: " + changes(t) + "."; break;
+    case State::pending: line = "Ready to sync: " + (t.to_serato || t.to_rekordbox ? changes(t) + (t.copy_comment ? ", and the comment" : "") : "the comment") + "."; break;
     case State::waiting: line = "Close rekordbox to finish this track."; break;
     case State::conflict: line = pads(t.conflict) + " changed in both. Use the cue from:"; break;
     case State::missing: line = "Import this track into rekordbox, then check again."; break;
@@ -488,6 +497,24 @@ void LibraryView::inspector(ImRect r) {
         cell(a, y2, up);
         cell(b, y3, down);
     }
+
+    const std::string &s = t.comment, &k = t.rekordbox_comment;
+    if (s.empty() && k.empty()) return;
+    const float cy = r.Min.y + px(size::pads_comment), cx = x0 + lw, room = end - cx;
+    text(d, fonts.regular, type::body, x0, cy, color::muted, "Comment");
+    // What rekordbox shows after the next sync, and why that is not always Serato's.
+    const std::string& now = t.copy_comment || k.empty() ? s : k;
+    const std::string why = t.copy_comment ? "goes to rekordbox" : s == k ? "" : t.state == State::missing ? "" : k.empty() ? "only in Serato" : s.empty() ? "only in rekordbox" : "your own in rekordbox. Serato has: " + s;
+    const float gap = px(size::gap), side = why.empty() ? 0 : ImMin(width(fonts.regular, type::body, why) + gap, room / 2);
+    const float e = cx + ImMin(width(fonts.regular, type::body, now), room - side);
+    text(d, fonts.regular, type::body, cx, cy, t.copy_comment ? color::text : color::soft, now, room - side);
+    if (side > 0) text(d, fonts.regular, type::body, ImFloor(e + gap), cy, color::muted, why, end - e - gap);
+    // What is cut off is shown in full when pointed at.
+    auto full = [&](float from, float to, const std::string& v) {
+        if (width(fonts.regular, type::body, v) > to - from + 1 && ImRect(from, cy - px(size::line) / 2, to, cy + px(size::line) / 2).Contains(ImGui::GetIO().MousePos)) tooltip({ImFloor((from + to) / 2), cy - px(size::gap)}, v);
+    };
+    full(cx, e, now);
+    if (side > 0) full(ImFloor(e + gap), end, why);
 }
 
 } // namespace app

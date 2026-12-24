@@ -114,13 +114,12 @@ void App::libraries(ImRect area) {
         return;
     }
     if (folders.empty()) { start(area); return; }
-    const int cues = waiting_cues();
     int ready = 0;
-    for (auto& f : folders) ready += !busy(*f) && f->counts().cues > 0;
+    for (auto& f : folders) ready += !busy(*f) && f->counts().work.all() > 0;
     std::string sub = plural(int(folders.size()), "music folder", "music folders");
     if (programs.rekordbox.file.empty()) sub = "rekordbox was not found. Choose its library in Settings.";
     Header h = header(c, "Libraries", sub, px(size::sync_w) * 2 + px(size::page));
-    if (ready > 1 && from_right(h, "all", ("Sync all " + number(cues) + " cues").c_str(), icon::sync, Look::primary)) sync_all();
+    if (ready > 1 && from_right(h, "all", ("Sync all " + named(waiting_work())).c_str(), icon::sync, Look::primary)) sync_all();
     if (from_right(h, "add", "Add library", icon::plus, Look::quiet)) go(Page::setup, !by_keyboard());
 
     float y0 = area.Min.y + px(size::header);
@@ -157,7 +156,7 @@ void App::libraries(ImRect area) {
         const ImRect more(r.Max.x - pad / 2 - bh, cy - bh / 2, r.Max.x - pad / 2, cy + bh / 2);
         const ImRect sync(more.Min.x - px(size::gap) - px(size::sync_w), more.Min.y, more.Min.x - px(size::gap), more.Max.y);
         const auto& n = f.counts();
-        const bool off_line = f.phase == Phase::unavailable, some = !busy(f) && !off_line && n.cues > 0;
+        const bool off_line = f.phase == Phase::unavailable, some = !busy(f) && !off_line && n.work.all() > 0;
         const float up = px(size::pair_big), sx = sync.Min.x - pad - px(size::col_state), room = sx - r.Min.x - pad * 2;
         text(d, fonts.semibold, type::strong, r.Min.x + pad, cy - up, off_line ? color::soft : color::text, f.lib.name, room);
         text(d, fonts.regular, type::body, r.Min.x + pad, cy + up, color::muted, f.lib.folder, room);
@@ -171,8 +170,8 @@ void App::libraries(ImRect area) {
         else {
             b = f.lib.synced.empty() ? "Not synced yet" : "Synced " + moment(f.lib.synced);
             if (n.conflicts) { a = plural(n.conflicts, "conflict", "conflicts"); glyph = icon::warning; mark = color::accent; ink = color::text; }
-            else if (n.cues) { a = plural(n.to_sync, "track to sync", "tracks to sync"); glyph = icon::sync; mark = color::soft; ink = color::text; }
-            else if (f.lib.queued && n.to_sync) { a = "Waiting for rekordbox"; b = "Close it to add the cues"; glyph = icon::clock; mark = color::accent; ink = color::text; }
+            else if (n.work.all()) { a = plural(n.to_sync, "track to sync", "tracks to sync"); glyph = icon::sync; mark = color::soft; ink = color::text; }
+            else if (f.lib.queued && n.to_sync) { a = "Waiting for rekordbox"; b = "Close it to add " + named(f.lib.waiting); glyph = icon::clock; mark = color::accent; ink = color::text; }
             else a = n.tracks ? "In sync" : "No music in it";
         }
         const float mid = b.empty() ? cy : cy - up;
@@ -182,7 +181,7 @@ void App::libraries(ImRect area) {
         progress_line(ImGui::GetID("busy"), r.Min.x + pad, r.Max.x - pad, r.Max.y - px(size::gap), busy(f), f.part);
         bool press = false;
         if (f.phase == Phase::syncing) press = button("sync", sync, "Stop", nullptr, Look::quiet);
-        else press = button("sync", sync, some ? ("Sync " + plural(n.cues, "cue", "cues")).c_str() : off_line ? "Try again" : "Sync", off_line ? nullptr : icon::sync, some && ready < 2 ? Look::primary : Look::quiet, !busy(f) && (off_line || n.tracks));
+        else press = button("sync", sync, some ? ("Sync " + named(n.work)).c_str() : off_line ? "Try again" : "Sync", off_line ? nullptr : icon::sync, some && ready < 2 ? Look::primary : Look::quiet, !busy(f) && (off_line || n.tracks));
         if (press) { if (f.phase == Phase::syncing) backend->stop(id); else if (off_line) backend->check(id); else backend->sync(id, false, ""); }
         if (button("more", more, nullptr, icon::more, Look::plain)) open_menu("menu");
         switch (menu("menu", {more.Max.x, more.Max.y + px(size::half)}, items, IM_ARRAYSIZE(items))) {
@@ -306,24 +305,29 @@ void App::setup_form(ImRect r) {
 
 void Preview::add(const std::string& name, const Track& t, Program primary) {
     const bool cues = std::any_of(t.serato.begin(), t.serato.end(), [](auto& c) { return c.has_value(); });
-    const auto go = [](uint8_t pads, const char* to) { return pads ? plural(std::popcount(pads), "cue", "cues") + " will go to " + to : std::string(); };
+    const auto go = [](uint8_t pads, bool comment, const char* to) {
+        const std::string n = pads ? plural(std::popcount(pads), "cue", "cues") : "";
+        return n.empty() && !comment ? n : n + (comment ? n.empty() ? "The comment" : " and the comment" : "") + " will go to " + to;
+    };
     if (t.state == State::blocked) lists[3].push_back({name, sentence(t.note)});
     else if (t.state == State::missing) lists[2].push_back({name, cues ? "Has Serato cues" : "No cues yet, nothing to sync", !cues});
-    else if (t.state != State::synced) lists[0].push_back({name, go(t.to_rekordbox, "rekordbox") + (t.to_rekordbox && t.to_serato ? ", " : "") + go(t.to_serato, "Serato")});
+    else if (t.state != State::synced) lists[0].push_back({name, go(t.to_rekordbox, t.copy_comment, "rekordbox") + ((t.to_rekordbox || t.copy_comment) && t.to_serato ? ", " : "") + go(t.to_serato, false, "Serato")});
     if (t.conflict) lists[1].push_back({name, std::string(name_of(primary)) + " wins"});
 }
 void Preview::sort() { std::stable_partition(lists[2].begin(), lists[2].end(), [](auto& i) { return !i.last; }); }
 
 void App::setup_result(ImRect r) {
     ImDrawList* d = ImGui::GetWindowDrawList();
-    const int cues = setup.to_serato + setup.to_rekordbox;
+    const Work work{setup.to_serato + setup.to_rekordbox, setup.comments};
     const int skipped = int(setup.lists[2].size() + setup.lists[3].size()), clashes = int(setup.lists[1].size());
-    // The five numbers that matter, on one line.
-    const float sh = px(size::stat), w = r.GetWidth() / 5;
+    // The numbers that matter, on one line.
+    const float sh = px(size::stat);
     struct Stat { int n; const char *one, *many; bool warn; };
-    const Stat stats[] = {{setup.tracks, "track", "tracks", false}, {setup.to_rekordbox, "cue to rekordbox", "cues to rekordbox", false}, {setup.to_serato, "cue to Serato", "cues to Serato", false}, {clashes, "conflict", "conflicts", true}, {skipped, "track skipped", "tracks skipped", false}};
+    std::vector<Stat> stats = {{setup.tracks, "track", "tracks", false}, {setup.to_rekordbox, "cue to rekordbox", "cues to rekordbox", false}, {setup.to_serato, "cue to Serato", "cues to Serato", false}, {clashes, "conflict", "conflicts", true}, {skipped, "track skipped", "tracks skipped", false}};
+    if (setup.comments) stats.insert(stats.begin() + 3, {setup.comments, "comment", "comments", false});
+    const float w = r.GetWidth() / float(stats.size());
     d->AddRectFilled(r.Min, {r.Max.x, r.Min.y + sh}, color::surface, px(radius::panel));
-    for (int i = 0; i < 5; i++) {
+    for (size_t i = 0; i < stats.size(); i++) {
         const float x = ImFloor(r.Min.x + w * float(i) + px(size::page)), cy = r.Min.y + sh / 2;
         text(d, fonts.display, type::title, x, ImFloor(cy - px(size::step)), stats[i].n == 0 ? color::dim : stats[i].warn ? color::accent : color::text, number(stats[i].n));
         text(d, fonts.regular, type::body, x, ImFloor(cy + px(size::pad)), color::muted, stats[i].n == 1 ? stats[i].one : stats[i].many, w - px(size::page));
@@ -337,14 +341,14 @@ void App::setup_result(ImRect r) {
     const auto& list = setup.lists[setup_list_];
     const float ly = ty + k + px(list.empty() ? size::gap : size::pad), lh = list.empty() ? 0 : px(size::line) + px(size::half);
     if (!list.empty()) {
-        const std::string what[4] = {"These tracks are in both programs. Their cues are copied when you press the button below.",
+        const std::string what[4] = {"These tracks are in both programs. What is listed here is copied when you press the button below.",
             std::string("The same pad has a different cue in each program. ") + name_of(settings.primary) + " wins, and you can switch it later in Conflicts.",
-            "DJSync copies cues, not songs. Drag these files into rekordbox, close it, then sync.", "DJSync leaves these files as they are. The reason is next to each one."};
+            "DJSync copies cues and comments, not songs. Drag these files into rekordbox, close it, then sync.", "DJSync leaves these files as they are. The reason is next to each one."};
         text(d, fonts.regular, type::body, r.Min.x, ImFloor(ly + px(size::line) / 2), color::soft, what[setup_list_], r.GetWidth());
     }
     const ImRect v(r.Min.x, ly + lh, r.Max.x + px(size::page), foot);
     if (list.empty()) {
-        const char* none[4] = {skipped && setup.tracks == skipped ? "None of these tracks can sync yet. The other tabs say why." : "Nothing to copy. The tracks in both programs already have the same cues.", "No pad has a different cue in the two programs.", "rekordbox already has every song in this folder. That says nothing about their cues.", "DJSync can sync every track in this folder."};
+        const char* none[4] = {skipped && setup.tracks == skipped ? "None of these tracks can sync yet. The other tabs say why." : "Nothing to copy. The tracks in both programs already have the same cues and comments.", "No pad has a different cue in the two programs.", "rekordbox already has every song in this folder. That says nothing about their cues.", "DJSync can sync every track in this folder."};
         text(d, fonts.regular, type::body, ImFloor(r.GetCenter().x - width(fonts.regular, type::body, none[setup_list_]) / 2), ImFloor(v.GetCenter().y), color::muted, none[setup_list_]);
     } else {
         ImGui::PushClipRect(v.Min, v.Max, true);
@@ -361,9 +365,9 @@ void App::setup_result(ImRect r) {
     }
     divider(r.Min.x, r.Max.x, foot);
     const float cy = ImFloor(foot + px(size::footer) / 2);
-    const std::string go_label = cues ? "Sync " + plural(cues, "cue", "cues") : "Add library";
+    const std::string go_label = work.all() ? "Sync " + named(work) : "Add library";
     const float bw = button_width(go_label.c_str()), nw = button_width("Back");
-    text(d, fonts.regular, type::body, r.Min.x, cy, color::muted, cues ? "Nothing has been copied yet. A backup is made first." : "Nothing has to be written. DJSync remembers this folder.", r.GetWidth() - bw - nw - px(size::page));
+    text(d, fonts.regular, type::body, r.Min.x, cy, color::muted, work.all() ? "Nothing has been copied yet. A backup is made first." : "Nothing has to be written. DJSync remembers this folder.", r.GetWidth() - bw - nw - px(size::page));
     if (button("yes", {r.Max.x - bw, cy - k / 2, r.Max.x, cy + k / 2}, go_label.c_str(), nullptr, Look::primary)) backend->add_folder(setup.folder);
     if (button("no", {r.Max.x - bw - px(size::gap) - nw, cy - k / 2, r.Max.x - bw - px(size::gap), cy + k / 2}, "Back", nullptr, Look::quiet)) setup.step = Preview::form;
 }
@@ -371,7 +375,7 @@ void App::setup_result(ImRect r) {
 void App::conflicts_page(ImRect area) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     const ImRect c = column(area);
-    const int cues = waiting_cues();
+    const Work work = waiting_work();
     const LibraryView* running = nullptr;
     for (auto& f : folders) if (f->phase == Phase::syncing) { running = f.get(); break; }
     std::string sub = std::string(name_of(settings.primary)) + " wins unless you choose the other cue.";
@@ -380,7 +384,7 @@ void App::conflicts_page(ImRect area) {
     progress_line(ImGui::GetID("busy"), c.Min.x, c.Max.x, area.Min.y + px(size::header) - px(size::progress_up), running, running ? running->part : 1);
     const bool settled = std::any_of(conflicts.begin(), conflicts.end(), [](auto& x) { return x.kind == ConflictRow::settled; });
     if (running) { if (from_right(h, "sync", "Stop", nullptr, Look::quiet)) for (auto& f : folders) if (f->phase == Phase::syncing) backend->stop(f->lib.id); }
-    else if (!conflicts.empty() && cues && from_right(h, "sync", ("Sync " + plural(cues, "cue", "cues")).c_str(), icon::sync, Look::primary)) sync_all();
+    else if (!conflicts.empty() && work.all() && from_right(h, "sync", ("Sync " + named(work)).c_str(), icon::sync, Look::primary)) sync_all();
     if (settled && !running && from_right(h, "clear", "Clear settled", nullptr, Look::quiet)) backend->clear_conflicts();
     ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
     if (conflicts.empty()) { if (started) message(v, icon::check, "No conflicts", "If you change the same cue in both programs, you can pick the right one here.", nullptr, {}); return; }
@@ -471,7 +475,8 @@ void App::history_page(ImRect area) {
         const float bw = px(size::col_button), room = c.GetWidth() - px(size::wide) - bw - px(size::page);
         std::string what;
         if (x.was_restore) what = "Restored " + (x.to_serato ? plural(x.to_serato, "music file", "music files") + (x.to_rekordbox ? " and rekordbox" : "") : std::string("rekordbox"));
-        else what = x.to_rekordbox && x.to_serato ? plural(x.to_rekordbox, "cue", "cues") + " to rekordbox, " + number(x.to_serato) + " to Serato" : x.to_serato ? plural(x.to_serato, "cue", "cues") + " to Serato" : plural(x.to_rekordbox, "cue", "cues") + " to rekordbox";
+        else what = x.to_rekordbox && x.to_serato ? plural(x.to_rekordbox, "cue", "cues") + " to rekordbox, " + number(x.to_serato) + " to Serato" : x.to_serato ? plural(x.to_serato, "cue", "cues") + " to Serato" : x.to_rekordbox || !x.comments ? plural(x.to_rekordbox, "cue", "cues") + " to rekordbox" : "";
+        if (x.comments) what += (what.empty() ? "" : ", ") + plural(x.comments, "comment", "comments") + (x.to_rekordbox && !x.to_serato ? "" : " to rekordbox");
         std::string more = joined(x.folder, t.time);
         if (x.conflicts) more = joined(more, plural(x.conflicts, "conflict", "conflicts"));
         if (x.problems) more = joined(more, plural(x.problems, "problem", "problems"));
@@ -481,8 +486,8 @@ void App::history_page(ImRect area) {
         if (!x.can_restore) text(d, fonts.regular, type::body, c.Max.x - width(fonts.regular, type::body, "Backup deleted"), cy, color::dim, "Backup deleted");
         else if (button("restore", {c.Max.x - bw, cy - k / 2, c.Max.x, cy + k / 2}, label, nullptr, Look::quiet, !restoring)) {
             const std::string id = x.id;
-            ask({x.was_restore ? "Undo this restore?" : "Restore the cues from before this sync?",
-                 "The tracks this " + std::string(x.was_restore ? "restore" : "sync") + " changed get the cues they had before it. If you changed those cues since, that is replaced too. DJSync makes a new backup first, so you can undo this.",
+            ask({x.was_restore ? "Undo this restore?" : "Take back this sync?",
+                 "The tracks this " + std::string(x.was_restore ? "restore" : "sync") + " changed get the cues and comments they had before it. If you changed those cues since, that is replaced too. DJSync makes a new backup first, so you can undo this.",
                  label, "Cancel", {}, [this, id] { backend->restore(id); }});
         }
         follow_focus(scroll_history_, at - rh, at);

@@ -21,6 +21,7 @@ struct HistoryRow {
     std::string id, folder, when;     // `id`: its backup
     int to_serato = 0, to_rekordbox = 0, conflicts = 0, problems = 0;
     bool was_restore = false, can_restore = false;
+    int comments = 0;
 };
 struct ProgramLibrary {
     std::string file;                 // the library in use, or empty
@@ -36,7 +37,7 @@ struct Preview {
     std::string folder, stage, problem;
     std::string own;                  // a folder the user picked that DJSync did not suggest
     bool chosen = false;              // the user picked the folder, not DJSync
-    int done = 0, total = 0, tracks = 0, to_serato = 0, to_rekordbox = 0;
+    int done = 0, total = 0, tracks = 0, to_serato = 0, to_rekordbox = 0, comments = 0;
     float part = 0;
     struct Item { std::string title, text; bool last = false; };
     std::vector<Item> lists[4];       // will sync, conflicts, not in rekordbox, not supported
@@ -173,7 +174,7 @@ private:
     void show(Page p, int64_t folder = 0); // brings the window up at this screen
     struct Point { const char* glyph; bool warns; std::string title, text; const char* action = nullptr; std::function<void()> run; };
     std::vector<Point> points() const; // what the flyout has to say, the most important first
-    int waiting_cues() const;         // that a click on Sync would write
+    Work waiting_work() const;        // that a click on Sync would write
 
     Page page_ = Page::libraries, last_ = Page::libraries;
     int64_t open_ = 0, menu_for_ = 0;
@@ -194,7 +195,7 @@ private:
     int setup_list_ = 0;
     std::vector<int64_t> batch_;      // the folders of the sync that runs now
     float batch_part_ = 0;
-    struct { int cues = 0; bool stopped = false; } last_sync_;
+    struct { Work work; bool stopped = false; } last_sync_;
     int new_conflicts_ = 0;           // settled by a sync, and not looked at yet
     struct { std::string text; const char* action = nullptr; std::function<void()> run; } unseen_; // a message that came while the window was hidden
     bool popup_focus_ = false;

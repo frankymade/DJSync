@@ -17,6 +17,8 @@ struct TrackView {
     std::array<MaybeCue, serato::kSlots> serato, rekordbox;
     // One bit per pad. A conflict is a pad both programs changed; the primary program wins unless the user chooses.
     uint8_t to_serato = 0, to_rekordbox = 0, conflict = 0;
+    std::string comment, rekordbox_comment;
+    bool copy_comment = false;                  // Serato's goes to rekordbox
     bool in_rekordbox = false, waiting = false; // waiting: for rekordbox to close
     bool can_start_fresh = false;
     int offset = 0;                             // how many ms later rekordbox counts
@@ -39,7 +41,9 @@ struct SyncReport {
     size_t tracks = 0;                    // music files in the folder
     size_t read = 0;                      // files that had to be opened, because they changed
     int to_serato = 0, to_rekordbox = 0;  // cues written, or that a preview would write
+    int comments = 0;                     // written to rekordbox, or that a preview would write
     int waiting = 0, waiting_tracks = 0;  // cues for rekordbox that wait until it is closed
+    int waiting_comments = 0;
     int deletes = 0;                      // tracks that lose a cue
     bool ask_deletes = false;             // nothing was written; run again with allow_deletes
     int conflicts = 0;
@@ -78,6 +82,7 @@ struct HistoryItem {
     int to_serato = 0, to_rekordbox = 0, conflicts = 0, problems = 0;
     bool was_restore = false;             // then to_serato counts files
     bool can_restore = false;             // its backup is still kept
+    int comments = 0;
 };
 
 // Owns DJSync's data folder. Only one may exist per folder; the constructor also repairs an interrupted run.

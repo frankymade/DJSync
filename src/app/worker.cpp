@@ -4,6 +4,7 @@
 #include "ui/fonts.hpp"
 #include <Windows.h>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -44,10 +45,13 @@ Track show(const TrackView& v) {
     t.to_serato = v.to_serato;
     t.to_rekordbox = v.to_rekordbox;
     t.conflict = v.conflict;
+    t.comment = v.comment;
+    t.rekordbox_comment = v.rekordbox_comment;
+    t.copy_comment = v.copy_comment;
     t.file = utf8(v.file);
     t.can_start_fresh = v.can_start_fresh;
     t.note = explain(v.problem);
-    t.state = !v.problem.empty() ? State::blocked : !v.in_rekordbox ? State::missing : v.conflict ? State::conflict : v.waiting && !v.to_serato ? State::waiting : v.to_serato || v.to_rekordbox ? State::pending : State::synced;
+    t.state = !v.problem.empty() ? State::blocked : !v.in_rekordbox ? State::missing : v.conflict ? State::conflict : v.waiting && !v.to_serato ? State::waiting : v.to_serato || v.to_rekordbox || v.copy_comment ? State::pending : State::synced;
     return t;
 }
 ConflictRow row(const TrackView& v, int slot, Program winner) {
@@ -179,8 +183,8 @@ void Worker::auto_sync(int64_t folder) {
     std::string todo;
     auto cues = [&](const Pads& p) { for (auto& c : p) todo += c ? std::to_string(c->at) + " " + std::to_string(c->color) + c->name + "|" : "|"; };
     for (auto& t : v->lib.tracks) {
-        if (t.state == State::missing || t.state == State::blocked || !(t.to_serato || (t.to_rekordbox && !(v->lib.queued && t.state == State::waiting)))) continue;
-        todo += t.file + " " + std::to_string(t.to_serato) + " " + std::to_string(t.to_rekordbox) + " ";
+        if (t.state == State::missing || t.state == State::blocked || !(t.to_serato || ((t.to_rekordbox || t.copy_comment) && !(v->lib.queued && t.state == State::waiting)))) continue;
+        todo += t.file + " " + std::to_string(t.to_serato) + " " + std::to_string(t.to_rekordbox) + " " + (t.copy_comment ? t.comment : "") + "|";
         cues(t.serato);
         cues(t.rekordbox);
     }
@@ -370,7 +374,7 @@ std::optional<SyncedFolder> Worker::folder_now(int64_t id) {
     }
     return {};
 }
-static const std::string kRekordboxOpen = "rekordbox is open. You can sync now. DJSync adds the cues to rekordbox when you close it.";
+static const std::string kRekordboxOpen = "rekordbox is open. You can sync now. DJSync adds the changes to rekordbox when you close it.";
 static const std::string kSeratoOpen = "Serato is open. Load tracks that are on a deck again to see their new cues.";
 Library Worker::library(const SyncedFolder& f, const SyncReport& r, bool after_sync) {
     Library l;
@@ -380,14 +384,14 @@ Library Worker::library(const SyncedFolder& f, const SyncReport& r, bool after_s
     l.synced = f.synced;
     l.queued = queued_.count(f.id) > 0;
     for (auto& v : r.views) l.tracks.push_back(show(v));
-    int waiting = 0;
-    for (auto& t : l.tracks) for (int p = 0; p < 8; p++) waiting += t.state == State::waiting && t.to_rekordbox >> p & 1;
+    Work waiting;
+    for (auto& t : l.tracks) if (t.state == State::waiting) { waiting.cues += std::popcount(t.to_rekordbox); waiting.comments += t.copy_comment; }
     if (!r.rekordbox_problem.empty()) { l.notice = "rekordbox cannot be synced: " + sentence(r.rekordbox_problem); l.notice_warns = true; }
-    else if (waiting && l.queued) l.notice = plural(waiting, "cue is", "cues are") + " waiting for rekordbox to close. DJSync adds them as soon as it does.";
-    else if (waiting) l.notice = kRekordboxOpen;
+    else if (waiting.all() && l.queued) l.notice = named(waiting) + (waiting.all() == 1 ? " is" : " are") + " waiting for rekordbox to close. DJSync adds them as soon as it does.";
+    else if (waiting.all()) l.notice = kRekordboxOpen;
     else if (after_sync && r.serato_open && r.to_serato) l.notice = kSeratoOpen;
     l.waiting = waiting;
-    if (waiting) wait_for_rekordbox();
+    if (waiting.all()) wait_for_rekordbox();
     return l;
 }
 void Worker::show_lists() {
@@ -408,7 +412,7 @@ void Worker::show_lists() {
         c.push_back(std::move(r));
     }
     std::vector<HistoryRow> h;
-    for (auto& x : engine_->history()) h.push_back({utf8(x.snapshot), x.folder.empty() ? "" : folder_name(x.folder), x.time, x.to_serato, x.to_rekordbox, x.conflicts, x.problems, x.was_restore, x.can_restore});
+    for (auto& x : engine_->history()) h.push_back({utf8(x.snapshot), x.folder.empty() ? "" : folder_name(x.folder), x.time, x.to_serato, x.to_rekordbox, x.conflicts, x.problems, x.was_restore, x.can_restore, x.comments});
     tell([this, c = std::move(c), h = std::move(h)]() mutable { app_.conflicts = std::move(c); app_.history = std::move(h); });
 }
 
@@ -446,7 +450,7 @@ void Worker::check_now(const Job& j, int64_t folder, bool synced) {
         const bool same = v->phase == Phase::done && l.notice.empty();
         v->replace(std::move(l));
         if (same) v->lib.notice = notice;
-        v->phase = done && !v->counts().cues ? Phase::done : Phase::ready;
+        v->phase = done && !v->counts().work.all() ? Phase::done : Phase::ready;
         auto_sync(folder);
     });
 }
@@ -494,19 +498,20 @@ void Worker::sync_now(const Job& j, int64_t folder, SyncOptions o, bool all, boo
         return;
     }
     if (all && !r.cancelled) {
-        if (r.waiting) queued_.insert(folder); else queued_.erase(folder);
-        engine_->mark_synced(folder, r.waiting > 0);
+        if (r.waiting_tracks) queued_.insert(folder); else queued_.erase(folder);
+        engine_->mark_synced(folder, r.waiting_tracks > 0);
         f = folder_now(folder);
     }
-    if (r.waiting) wait_for_rekordbox();
+    if (r.waiting_tracks) wait_for_rekordbox();
+    const Work wrote{r.to_serato + r.to_rekordbox, r.comments};
     std::string s;
     const char* act = nullptr;
-    if (r.cancelled) s = r.to_serato + r.to_rekordbox ? "Stopped. " + plural(r.to_serato + r.to_rekordbox, "cue was", "cues were") + " synced." : "Stopped. Nothing was changed.";
+    if (r.cancelled) s = wrote.all() ? "Stopped. " + named(wrote) + (wrote.all() == 1 ? " was" : " were") + " synced." : "Stopped. Nothing was changed.";
     else if (!all && !r.problems.empty()) s = "Tried again. The problem is still there."; // the panel says which
     else if (!r.rekordbox_problem.empty()) s = "rekordbox was not changed: " + sentence(r.rekordbox_problem);
-    else if (all) if (int failed = int(std::count_if(r.views.begin(), r.views.end(), [&](auto& v) { return !v.problem.empty() && (v.to_serato || v.to_rekordbox); }))) { s = plural(failed, "track", "tracks") + " could not be written."; act = "Show"; }
+    else if (all) if (int failed = int(std::count_if(r.views.begin(), r.views.end(), [&](auto& v) { return !v.problem.empty() && (v.to_serato || v.to_rekordbox || v.copy_comment); }))) { s = plural(failed, "track", "tracks") + " could not be written."; act = "Show"; }
     if (!s.empty()) tell([this, folder, s, act] { app_.toast(s, act, act ? std::function<void()>([this, folder] { if (auto* v = app_.find(folder)) { v->set_filter(3); app_.open(folder); } }) : nullptr); });
-    tell([this, folder, x = LibraryView::Outcome{r.to_serato + r.to_rekordbox, r.conflicts, r.cancelled}] { if (auto* v = app_.find(folder)) v->outcome = x; });
+    tell([this, folder, x = LibraryView::Outcome{wrote, r.conflicts, r.cancelled}] { if (auto* v = app_.find(folder)) v->outcome = x; });
     if (r.cancelled || !all) { // only a part was looked at
         Job again = j;
         again.cancel = std::make_shared<std::atomic<bool>>(false);
@@ -570,6 +575,7 @@ void Worker::preview(const std::string& folder) {
             p.tracks = int(r.tracks);
             p.to_serato = r.to_serato;
             p.to_rekordbox = r.to_rekordbox;
+            p.comments = r.comments;
             for (auto& v : r.views) {
                 const Track t = show(v);
                 const std::string name = v.artist.empty() ? v.title : v.title + "  \xE2\x80\x93  " + v.artist;
