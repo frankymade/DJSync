@@ -1,0 +1,6 @@
+#include "../../src/ui/fonts.hpp"
+font_regular RCDATA "../fonts/Inter-Regular.ttf"
+font_medium RCDATA "../fonts/Inter-Medium.ttf"
+font_semibold RCDATA "../fonts/Inter-SemiBold.ttf"
+font_display RCDATA "../fonts/Sora-SemiBold.ttf"
+font_icons RCDATA "../fonts/Lucide-subset.ttf"

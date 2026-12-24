@@ -61,7 +61,8 @@ third_party/    pinned, vendored source
 | doctest | 2.5.3 | Phase 0 |
 | TagLib (and utfcpp) | 2.3.2 (5.0.1) | Phase 1 |
 | Dear ImGui | 1.93.1 | Phase 3 |
-| FreeType | pinned when added | Phase 3 |
+| FreeType | 2.15.0, only the TrueType and CFF parts | Phase 3 |
+| Inter, Sora, Lucide (fonts and icons) | 4.1, Google Fonts, 1.96.0 | Phase 3 |
 
 Toolset: Visual Studio 2026, MSVC 14.52, static runtime, x64.
 
@@ -95,6 +96,8 @@ Measured on 5,000 small synthetic tracks: 0.6 s when nothing changed, 29 s for a
 
 ### Phase 3: UI and animation
 Theme and animation system, then one finished screen (Library detail), then the rest.
+
+Built so far: the window, theme, springs and tweens, and the Library detail screen on made-up tracks. Each track has two strips on one time line, Serato above rekordbox, so a difference is visible as a gap or a step. During a sync the missing cues travel from one strip to the other. `djsync-shots <folder>` draws every state offscreen at 100, 150 and 200% and records the sync. The rest waits for approval of the look.
 
 ### Phase 4: tray
 Flyout, menu, start with Windows, auto-sync.

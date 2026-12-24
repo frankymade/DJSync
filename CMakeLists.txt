@@ -28,6 +28,35 @@ target_link_libraries(djsync_core PUBLIC sqlite3mc bcrypt)
 add_executable(djsync-cli src/cli/main.cpp)
 target_link_libraries(djsync-cli PRIVATE djsync_core)
 
+set(FT third_party/freetype)
+add_library(freetype STATIC
+  ${FT}/src/base/ftbase.c ${FT}/src/base/ftbbox.c ${FT}/src/base/ftbitmap.c ${FT}/src/base/ftdebug.c ${FT}/src/base/ftglyph.c ${FT}/src/base/ftinit.c ${FT}/src/base/ftmm.c
+  ${FT}/src/base/ftsynth.c ${FT}/src/base/ftsystem.c ${FT}/src/autofit/autofit.c ${FT}/src/truetype/truetype.c ${FT}/src/cff/cff.c ${FT}/src/psaux/psaux.c
+  ${FT}/src/psnames/psnames.c ${FT}/src/pshinter/pshinter.c ${FT}/src/sfnt/sfnt.c ${FT}/src/smooth/smooth.c ${FT}/src/gzip/ftgzip.c)
+target_include_directories(freetype SYSTEM PUBLIC ${FT}/include)
+target_compile_definitions(freetype PRIVATE FT2_BUILD_LIBRARY _CRT_SECURE_NO_WARNINGS)
+target_compile_options(freetype PRIVATE /W0)
+
+set(IMGUI third_party/imgui)
+add_library(imgui STATIC
+  ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp ${IMGUI}/misc/freetype/imgui_freetype.cpp
+  ${IMGUI}/backends/imgui_impl_win32.cpp ${IMGUI}/backends/imgui_impl_dx11.cpp)
+target_include_directories(imgui SYSTEM PUBLIC ${IMGUI})
+target_compile_definitions(imgui PUBLIC IMGUI_DEFINE_MATH_OPERATORS IMGUI_ENABLE_FREETYPE IMGUI_USE_WCHAR32 IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_DEBUG_TOOLS IMGUI_DISABLE_DEFAULT_FONT)
+target_compile_options(imgui PRIVATE /W0)
+target_link_libraries(imgui PUBLIC freetype d3d11 dxgi dwmapi)
+
+add_library(djsync_ui STATIC src/ui/anim.cpp src/ui/draw.cpp src/ui/fonts.cpp src/ui/window.cpp src/app/library_view.cpp src/app/app.cpp src/app/sample.cpp)
+target_include_directories(djsync_ui PUBLIC src)
+target_compile_definitions(djsync_ui PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(djsync_ui PUBLIC /utf-8 /W4 /permissive-)
+target_link_libraries(djsync_ui PUBLIC imgui shell32)
+
+add_executable(DJSync WIN32 src/app/main.cpp assets/app/app.rc assets/app/DJSync.manifest)
+target_link_libraries(DJSync PRIVATE djsync_ui)
+add_executable(djsync-shots tests/shots.cpp assets/app/app.rc assets/app/DJSync.manifest)
+target_link_libraries(djsync-shots PRIVATE djsync_ui)
+
 enable_testing()
 add_executable(djsync-tests tests/test_formats.cpp tests/test_write.cpp tests/test_sync.cpp)
 target_include_directories(djsync-tests SYSTEM PRIVATE third_party/doctest)
