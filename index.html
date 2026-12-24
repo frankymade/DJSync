@@ -104,7 +104,13 @@ h1 .says { display: block; margin-top: 28px; font-size: 27px; line-height: 36px;
 .window > div { border-radius: 12px; overflow: auto hidden; background: var(--canvas); box-shadow: 0 0 0 1px var(--line-hover), 0 0 28px rgb(var(--glow) / .05), 0 0 130px rgb(var(--glow) / .09); scrollbar-width: thin; }
 .window img { width: 100%; height: auto; }
 figcaption { margin-top: 16px; font-size: 14px; line-height: 22px; color: var(--muted); }
-.clip video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 12px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line-hover), 0 0 28px rgb(var(--glow) / .05), 0 0 130px rgb(var(--glow) / .09); }
+.clip { position: relative; border-radius: 12px; overflow: hidden; background: var(--canvas); box-shadow: 0 0 0 1px var(--line-hover), 0 0 28px rgb(var(--glow) / .05), 0 0 130px rgb(var(--glow) / .09); }
+.clip video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.clip button { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.clip button:focus-visible { outline-offset: -4px; }
+.clip button span { position: absolute; right: 16px; bottom: 16px; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line-hover); border-radius: 50%; background: rgb(22 22 25 / .86); color: var(--text); transition: opacity .2s ease-out, background-color .12s ease-out; }
+.clip svg { width: 16px; height: 16px; fill: currentColor; }
+.clip .playing .play, .clip button:not(.playing) .pause { display: none; }
 section { padding: 72px 0; }
 .head { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px 48px; align-items: start; margin-bottom: 36px; }
 .head p { padding-top: 6px; }
@@ -146,6 +152,8 @@ dialog button { display: block; padding: 0; border: 0; background: none; cursor:
 dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
 
 @media (hover: hover) {
+  .clip:not(:hover) .playing:not(:focus-visible) span { opacity: 0; }
+  .clip button:hover span { background: var(--raised); }
   .button:hover { background: var(--raised); border-color: var(--line-hover); }
   .button.main:hover { background: #e4e4e8; border-color: #e4e4e8; box-shadow: 0 0 56px rgb(var(--glow) / .36); }
   .changes a:hover { background: rgb(255 255 255 / .045); }
@@ -225,10 +233,11 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
     <div class="wrap">
       <div class="head">
         <h2>DJSync in 15 seconds</h2>
-        <p>Cues set in Serato land in rekordbox, and the other way around. Then a whole folder syncs in one click. The clip has no sound.</p>
+        <p>Cues set in Serato land in rekordbox, and the other way around. Then a whole folder syncs in one click.</p>
       </div>
       <figure class="clip">
-        <video src="site/demo.mp4" poster="site/demo-poster.webp" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="Five cues on a song in Serato drop into the same places in rekordbox, a sixth goes the other way, and then DJSync syncs a folder of 64 tracks"></video>
+        <video src="site/demo.mp4" poster="site/demo-poster.webp" width="1280" height="720" muted loop playsinline disablepictureinpicture controls preload="none" aria-label="Five cues on a song in Serato drop into the same places in rekordbox, a sixth goes the other way, and then DJSync syncs a folder of 64 tracks"></video>
+        <button type="button" aria-label="Play the clip" hidden><span><svg class="play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.8v10.4a.6.6 0 0 0 .9.5l8.2-5.2a.6.6 0 0 0 0-1L5.9 2.3a.6.6 0 0 0-.9.5z"/></svg><svg class="pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg></span></button>
       </figure>
     </div>
   </section>
@@ -408,16 +417,24 @@ ask('releases/latest', r => r.tag_name, tag => {
 });
 
 // The clip plays while it is on the screen, unless it was paused by hand or the system asks for less motion.
-const clip = document.querySelector('.clip video');
-if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  let mine = false, stopped = false;
-  clip.addEventListener('pause', () => { if (!mine) stopped = true; mine = false; });
-  clip.addEventListener('play', () => stopped = false);
-  new IntersectionObserver(([e]) => {
-    if (e.isIntersecting) { if (!stopped) clip.play().catch(() => {}); }
-    else if (!clip.paused) { mine = true; clip.pause(); }
-  }, { threshold: .4 }).observe(clip);
-}
+// A click anywhere on it plays or pauses. Without this script it keeps the browser's own controls.
+const clip = document.querySelector('.clip video'), press = document.querySelector('.clip button');
+let stopped = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const play = () => clip.play().catch(() => {});
+clip.controls = false;
+press.hidden = false;
+for (const e of ['play', 'pause']) clip.addEventListener(e, () => {
+  press.classList.toggle('playing', !clip.paused);
+  press.setAttribute('aria-label', clip.paused ? 'Play the clip' : 'Pause the clip');
+});
+press.addEventListener('click', () => {
+  stopped = !clip.paused;
+  if (stopped) clip.pause(); else play();
+});
+new IntersectionObserver(([e]) => {
+  if (e.intersectionRatio < .4) clip.pause();
+  else if (!stopped) play();
+}, { threshold: .4 }).observe(clip);
 
 // Pictures open at full size on the page. Without this they open as files.
 const view = document.querySelector('dialog'), big = view.querySelector('img');
