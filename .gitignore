@@ -7,6 +7,8 @@
 *.flac
 *.m4a
 *.mp4
+# The clip on the download page. It has no sound.
+!/site/demo.mp4
 *.aac
 *.ogg
 *.wma

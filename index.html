@@ -104,6 +104,7 @@ h1 .says { display: block; margin-top: 28px; font-size: 27px; line-height: 36px;
 .window > div { border-radius: 12px; overflow: auto hidden; background: var(--canvas); box-shadow: 0 0 0 1px var(--line-hover), 0 0 28px rgb(var(--glow) / .05), 0 0 130px rgb(var(--glow) / .09); scrollbar-width: thin; }
 .window img { width: 100%; height: auto; }
 figcaption { margin-top: 16px; font-size: 14px; line-height: 22px; color: var(--muted); }
+.clip video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 12px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line-hover), 0 0 28px rgb(var(--glow) / .05), 0 0 130px rgb(var(--glow) / .09); }
 section { padding: 72px 0; }
 .head { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px 48px; align-items: start; margin-bottom: 36px; }
 .head p { padding-top: 6px; }
@@ -219,6 +220,18 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
       <figcaption>Every track shows its Serato cues above its rekordbox cues. The faded ones are what the next sync adds.</figcaption>
     </figure>
   </div>
+
+  <section>
+    <div class="wrap">
+      <div class="head">
+        <h2>DJSync in 15 seconds</h2>
+        <p>Cues set in Serato land in rekordbox, and the other way around. Then a whole folder syncs in one click. The clip has no sound.</p>
+      </div>
+      <figure class="clip">
+        <video src="site/demo.mp4" poster="site/demo-poster.webp" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="Five cues on a song in Serato drop into the same places in rekordbox, a sixth goes the other way, and then DJSync syncs a folder of 64 tracks"></video>
+      </figure>
+    </div>
+  </section>
 
   <section>
     <div class="wrap">
@@ -350,7 +363,7 @@ dialog img { width: 1440px; max-width: calc(100vw - 34px); height: auto; }
 
 <footer class="small">
   <div class="wrap">
-    <p>DJSync is not affiliated with Serato or AlphaTheta. Serato is a trademark of Serato Limited. rekordbox is a trademark of AlphaTheta Corporation. The tracks in the pictures are made up.</p>
+    <p>DJSync is not affiliated with Serato or AlphaTheta. Serato is a trademark of Serato Limited. rekordbox is a trademark of AlphaTheta Corporation. The tracks in the pictures are made up, except the first one in the clip: Blessings by Calvin Harris, who has nothing to do with DJSync.</p>
     <nav aria-label="More">
       <a href="https://github.com/frankymade/DJSync">GitHub</a>
       <a href="https://github.com/frankymade/DJSync/releases">All versions</a>
@@ -393,6 +406,18 @@ ask('commits?per_page=3', all => all.map(c => ({ name: c.commit.message.split('\
 ask('releases/latest', r => r.tag_name, tag => {
   if (/^v\d+\.\d+\.\d+$/.test(tag)) document.querySelectorAll('.version').forEach(e => e.textContent = ' Version ' + tag.slice(1) + '.');
 });
+
+// The clip plays while it is on the screen, unless it was paused by hand or the system asks for less motion.
+const clip = document.querySelector('.clip video');
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  let mine = false, stopped = false;
+  clip.addEventListener('pause', () => { if (!mine) stopped = true; mine = false; });
+  clip.addEventListener('play', () => stopped = false);
+  new IntersectionObserver(([e]) => {
+    if (e.isIntersecting) { if (!stopped) clip.play().catch(() => {}); }
+    else if (!clip.paused) { mine = true; clip.pause(); }
+  }, { threshold: .4 }).observe(clip);
+}
 
 // Pictures open at full size on the page. Without this they open as files.
 const view = document.querySelector('dialog'), big = view.querySelector('img');

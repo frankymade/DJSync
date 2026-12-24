@@ -5,6 +5,8 @@ DJSync is a free Windows app that copies hot cues from Serato DJ Pro to rekordbo
 
 **[Download DJSync for Windows](https://frankymade.github.io/DJSync/)**
 
+![Cues set in Serato land in rekordbox, one goes the other way, and then a whole folder syncs in one click.](docs/images/demo.webp)
+
 ![A music folder in DJSync. Each track shows its Serato cues above its rekordbox cues.](docs/images/library.png)
 
 - One exe. No installer and no admin rights.
