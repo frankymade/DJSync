@@ -32,6 +32,7 @@ $page = "$PWD\index.html"
 $html = [IO.File]::ReadAllText($page)
 $shown = '(?<="softwareVersion": ")\d+\.\d+\.\d+'
 if ([regex]::Matches($html, $shown).Count -ne 1) { Stop-Release "index.html should have one softwareVersion." }
+& "$PSScriptRoot\latest_changes.ps1" $Version -Check
 
 $notes = & "$PSScriptRoot\release_notes.ps1" $Version
 if (-not $notes) { Stop-Release "CHANGELOG.md has nothing under ""## $Version"". Write what changed there and commit it." }
@@ -42,6 +43,7 @@ if (-not $Yes -and (Read-Host 'Publish this to everyone? (y/n)') -ne 'y') { Stop
 
 [IO.File]::WriteAllText($cmake, $text.Replace("project(DJSync VERSION $now", "project(DJSync VERSION $Version"))
 [IO.File]::WriteAllText($page, [regex]::Replace($html, $shown, $Version))
+& "$PSScriptRoot\latest_changes.ps1" $Version
 if (Invoke-Git status --porcelain) { Invoke-Git commit --quiet -m "DJSync $Version" -- CMakeLists.txt index.html }
 Invoke-Git tag "v$Version"
 Invoke-Git push --quiet --atomic origin main "v$Version"
