@@ -4,7 +4,7 @@ Each version has a part here. Its text becomes the page that **What's new** open
 
 ## 0.1.6
 
-- The first start can add DJSync to the desktop. Untick the box if you do not want that.
+- The first start can add DJSync to your desktop. Untick the box if you do not want that.
 
 ## 0.1.5
 

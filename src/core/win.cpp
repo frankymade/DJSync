@@ -251,7 +251,7 @@ void add_to_desktop() {
     Microsoft::WRL::ComPtr<IPersistFile> file;
     if (d.empty() || FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link->SetPath(exe.c_str())) || FAILED(link->SetWorkingDirectory(exe.parent_path().c_str())) ||
         FAILED(link->SetDescription(L"Keeps hot cues the same in Serato and rekordbox")) || FAILED(link.As(&file)) || FAILED(file->Save((d / kShortcut).c_str(), TRUE)))
-        throw std::runtime_error("Windows did not allow adding DJSync to the desktop. You can go on without it");
+        throw std::runtime_error("Windows did not allow adding DJSync to your desktop. You can go on without it");
     SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, (d / kShortcut).c_str(), nullptr);
 }
 void remove_from_desktop() {

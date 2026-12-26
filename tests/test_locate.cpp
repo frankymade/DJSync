@@ -133,5 +133,5 @@ TEST_CASE("the shortcut on the desktop leads to this exe, and an old one that le
     desktop_folder = fs::path(exe).parent_path();
     CHECK(on_desktop()); // the exe itself is there
     desktop_folder = p.root / "gone";
-    CHECK_THROWS_WITH(add_to_desktop(), "Windows did not allow adding DJSync to the desktop. You can go on without it");
+    CHECK_THROWS_WITH(add_to_desktop(), "Windows did not allow adding DJSync to your desktop. You can go on without it");
 }

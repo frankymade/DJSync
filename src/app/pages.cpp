@@ -102,7 +102,7 @@ void App::start(ImRect r) {
     y += gap;
     // The same corners as on the next screen.
     const float cw = button_width("Continue", icon::right);
-    if (offer_desktop && checkbox("desktop", x0, y + ImFloor(k / 2), "Add DJSync to the desktop", want_desktop)) want_desktop = !want_desktop;
+    if (offer_desktop && checkbox("desktop", x0, y + ImFloor(k / 2), "Add DJSync to your desktop", want_desktop)) want_desktop = !want_desktop;
     if (button("first", {x1 - cw, y, x1, y + k}, "Continue", icon::right, Look::primary, !rb.file.empty() && rb.problem.empty())) {
         if (offer_desktop) backend->desktop_shortcut(want_desktop);
         go(Page::setup, !by_keyboard());
