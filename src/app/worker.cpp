@@ -77,7 +77,8 @@ Worker::Worker(App& app, fs::path data, fs::path rekordbox, fs::path serato, std
     looks_ = app_.settings.look_for_updates;
     app_.version = version_of(own_exe());
     app_.starts_with_windows = starts_with_windows();
-    app_.offer_desktop = !on_desktop();
+    app_.on_desktop = on_desktop();
+    app_.offer_desktop = !app_.on_desktop;
     leave_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     add({Kind::quick, 0, nullptr, [this](const Job&) { start(); }});
     stop_update_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -158,6 +159,7 @@ void Worker::pump() {
 }
 void Worker::look_again() {
     app_.starts_with_windows = starts_with_windows(); // Task Manager can change it too
+    app_.on_desktop = on_desktop();                    // and anyone can delete a shortcut
     if (app_.started && GetTickCount64() - checked_ > 2000) for (auto& f : app_.folders) if (f->phase == Phase::ready || f->phase == Phase::done) check(f->lib.id);
     if (app_.started && app_.folders.empty() && GetTickCount64() - checked_ > 2000) { checked_ = GetTickCount64(); find_music(); } // the user may have opened rekordbox for the first time
 }
@@ -167,9 +169,10 @@ void Worker::start_with_windows(bool on) {
 }
 void Worker::desktop_shortcut(bool on) {
     add({Kind::quick, 0, nullptr, [this, on](const Job&) {
-        if (on == made_shortcut_) return;
+        if (on ? on_desktop() : !made_shortcut_) return;
         if (on) add_to_desktop(); else remove_from_desktop();
         made_shortcut_ = on;
+        tell([this] { app_.on_desktop = on_desktop(); });
     }});
 }
 

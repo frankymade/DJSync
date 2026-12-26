@@ -123,7 +123,8 @@ public:
     std::string fatal;                // DJSync cannot work at all
     std::string note;                 // shown above the libraries until it is closed
     bool starts_with_windows = false;
-    bool offer_desktop = false;       // DJSync is not on the desktop yet, so the first screen asks
+    bool on_desktop = false;          // DJSync is there, or a shortcut to it
+    bool offer_desktop = false;       // it was not when DJSync started, so the first screen asks
     bool want_desktop = true;         // the answer
     std::string version;              // of this DJSync
     Update fresh;                     // the newest version, if there is one

@@ -2,6 +2,10 @@
 
 Each version has a part here. Its text becomes the page that **What's new** opens in DJSync.
 
+## 0.1.7
+
+- **Desktop shortcut** in Settings puts DJSync on your desktop at any time, not only on the first start.
+
 ## 0.1.6
 
 - The first start can add DJSync to your desktop. Untick the box if you do not want that.

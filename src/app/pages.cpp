@@ -510,7 +510,7 @@ void App::settings_page(ImRect area) {
     const ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
     const float rh = px(size::setting_row), sh = px(size::section), k = px(size::control);
     ImGui::PushClipRect(v.Min, v.Max, true);
-    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 11 + px(size::page), rh);
+    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 12 + px(size::page), rh);
     float at = 0;
     auto head = [&](const char* name) { section(c, v.Min.y + at - off, name); at += sh; divider(c.Min.x, c.Max.x, v.Min.y + at - off - line_px(size::hairline)); };
     auto row = [&](const char* title, const std::string& s, float keep) {
@@ -545,12 +545,17 @@ void App::settings_page(ImRect area) {
     if (const float w = button_width("Show backups"); button("backups", {c.Max.x - w, cy - k / 2, c.Max.x, cy + k / 2}, "Show backups", nullptr, Look::quiet)) backend->open_backups();
     keep_in_view();
 
-    head("Next to the clock");
+    head("Starting and closing");
     const Segment close[] = {{"Keep running", -1, false}, {"Exit", -1, false}};
     cy = row("When you close the window", "Keep running leaves DJSync next to the clock, ready to sync.", segments_width(close, 2));
     if (int i = choice("close", cy, close, 2, settings.keep_in_tray ? 0 : 1); i >= 0) { settings.keep_in_tray = i == 0; backend->settings_changed(); }
     cy = row("Start with Windows", "DJSync starts next to the clock when you sign in, without opening its window.", px(size::toggle_w));
     if (toggle("startup", {c.Max.x, cy}, starts_with_windows)) backend->start_with_windows(!starts_with_windows);
+    keep_in_view();
+    const char* desk = on_desktop ? "Added" : "Add to desktop";
+    const float dw = button_width("Add to desktop");
+    cy = row("Desktop shortcut", on_desktop ? "DJSync is on your desktop." : "Puts DJSync on your desktop, so you can open it from there.", dw);
+    if (button("desktop", {c.Max.x - dw, cy - k / 2, c.Max.x, cy + k / 2}, desk, nullptr, Look::quiet, !on_desktop)) backend->desktop_shortcut(true);
     keep_in_view();
 
     head("Display");
