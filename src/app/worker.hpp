@@ -44,6 +44,7 @@ public:
     void report_problem() override;
     void look_again() override;
     void start_with_windows(bool on) override;
+    void desktop_shortcut(bool on) override;
     void settings_changed() override;
     void look_for_update() override;
     void fetch_update() override;
@@ -114,6 +115,7 @@ private:
     uint64_t checked_ = 0;            // when the folders were last looked at; window thread
     std::set<int64_t> due_;           // folders to sync after their next check; window thread
     std::map<int64_t, std::string> tried_; // what the last automatic sync of a folder set out to do; window thread
+    bool made_shortcut_ = false;      // on the desktop, in this run; engine thread
     std::atomic<bool> auto_ = false;
     std::unique_ptr<djsync::Watcher> watcher_; // worker thread
 

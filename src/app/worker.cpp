@@ -77,6 +77,7 @@ Worker::Worker(App& app, fs::path data, fs::path rekordbox, fs::path serato, std
     looks_ = app_.settings.look_for_updates;
     app_.version = version_of(own_exe());
     app_.starts_with_windows = starts_with_windows();
+    app_.offer_desktop = !on_desktop();
     leave_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     add({Kind::quick, 0, nullptr, [this](const Job&) { start(); }});
     stop_update_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -163,6 +164,13 @@ void Worker::look_again() {
 void Worker::start_with_windows(bool on) {
     try { set_start_with_windows(on); } catch (const std::exception& e) { app_.toast(sentence(e.what())); }
     app_.starts_with_windows = starts_with_windows();
+}
+void Worker::desktop_shortcut(bool on) {
+    add({Kind::quick, 0, nullptr, [this, on](const Job&) {
+        if (on == made_shortcut_) return;
+        if (on) add_to_desktop(); else remove_from_desktop();
+        made_shortcut_ = on;
+    }});
 }
 
 // Automatic syncing. A change leads to a check, and only a check that finds something to write leads to a sync.

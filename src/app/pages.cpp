@@ -100,8 +100,13 @@ void App::start(ImRect r) {
     divider(x0 + pad, x1 - pad, y);
     row(Program::rekordbox, rb, "rekordbox", !says[1].empty());
     y += gap;
+    // The same corners as on the next screen.
     const float cw = button_width("Continue", icon::right);
-    if (button("first", {ImFloor(r.GetCenter().x - cw / 2), y, ImFloor(r.GetCenter().x - cw / 2) + cw, y + k}, "Continue", icon::right, Look::primary, !rb.file.empty() && rb.problem.empty())) go(Page::setup, !by_keyboard());
+    if (offer_desktop && checkbox("desktop", x0, y + ImFloor(k / 2), "Add DJSync to the desktop", want_desktop)) want_desktop = !want_desktop;
+    if (button("first", {x1 - cw, y, x1, y + k}, "Continue", icon::right, Look::primary, !rb.file.empty() && rb.problem.empty())) {
+        if (offer_desktop) backend->desktop_shortcut(want_desktop);
+        go(Page::setup, !by_keyboard());
+    }
 }
 
 void App::libraries(ImRect area) {

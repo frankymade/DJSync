@@ -237,6 +237,22 @@ bool toggle(const char* id, ImVec2 at, bool on) {
     return c.clicked;
 }
 
+bool checkbox(const char* id, float x, float cy, const char* label, bool on) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float n = px(size::checkbox), half = ImFloor(px(size::control) / 2), y = ImFloor(cy - n / 2), tx = x + n + px(size::step);
+    const Hit c = hit(id, {x, cy - half, tx + ImCeil(width(fonts.medium, type::body, label)), cy + half});
+    const float t = anim::to(c.id ^ 0x3u, on ? 1.0f : 0.0f, time::change);
+    const ImRect b(x, y, x + n, y + n);
+    d->AddRectFilled(b.Min, b.Max, mix(mix(color::fill, color::line_hover, c.hover), mix(color::text, color::light_hover, c.hover), t), px(radius::check));
+    d->AddRect(b.Min, b.Max, fade(mix(color::line_hover, color::dim, c.hover), 1 - t), px(radius::check), line_px(size::hairline));
+    if (t > 0) icon_at(d, icon::check, b.GetCenter().x, b.GetCenter().y, fade(color::on_light, t), size::checkbox_tick);
+    text(d, fonts.medium, type::body, tx, cy, mix(color::soft, color::text, c.hover), label);
+    Hit ring = c;
+    ring.r = {c.r.Min - ImVec2(px(size::half), 0), c.r.Max + ImVec2(px(size::half), 0)};
+    focus_ring(d, ring, radius::small);
+    return c.clicked;
+}
+
 ImVec2 menu_size(int n) { return {px(size::menu_w), px(size::menu_pad) * 2 + px(size::menu_row) * float(n)}; }
 int menu_plate(ImVec2 p, const MenuItem* items, int n) {
     ImDrawList* d = ImGui::GetWindowDrawList();

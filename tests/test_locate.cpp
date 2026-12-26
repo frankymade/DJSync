@@ -2,6 +2,9 @@
 #include "core/locate.hpp"
 #include "core/library.hpp"
 #include <fstream>
+#include <Windows.h>
+#include <shlobj.h>
+#include <wrl/client.h>
 
 using namespace djsync;
 namespace fs = std::filesystem;
@@ -91,4 +94,44 @@ TEST_CASE("tracks are read from an older Serato library") {
     put(all.substr(0, all.size() - 3));
     CHECK_THROWS_WITH(serato_track_paths(file, p.root), "this Serato library is damaged");
     for (const std::string& other : {std::string("hello, this is a text file"), std::string(), std::string("SQLite format 3\0", 16)}) { put(other); CHECK_THROWS(serato_track_paths(file, p.root)); }
+}
+
+static std::wstring leads_to(const fs::path& shortcut) {
+    using Microsoft::WRL::ComPtr;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    std::wstring to(MAX_PATH, 0);
+    {
+        ComPtr<IShellLinkW> link;
+        ComPtr<IPersistFile> file;
+        REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))));
+        REQUIRE(SUCCEEDED(link.As(&file)));
+        REQUIRE(SUCCEEDED(file->Load(shortcut.c_str(), STGM_READ)));
+        link->GetPath(to.data(), MAX_PATH, nullptr, 0);
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    to.resize(wcslen(to.c_str()));
+    return to;
+}
+TEST_CASE("the shortcut on the desktop leads to this exe, and an old one that leads nowhere is replaced") {
+    Place p;
+    struct Back { ~Back() { desktop_folder.clear(); } } back;
+    desktop_folder = p.root;
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    const fs::path link = p.root / "DJSync.lnk";
+    CHECK_FALSE(on_desktop());
+    add_to_desktop();
+    CHECK(fs::equivalent(leads_to(link), exe));
+    CHECK(on_desktop());
+    remove_from_desktop();
+    CHECK_FALSE(fs::exists(link));
+    CHECK_FALSE(on_desktop());
+    std::ofstream(link) << "not a shortcut";
+    CHECK_FALSE(on_desktop());
+    add_to_desktop();
+    CHECK(fs::equivalent(leads_to(link), exe));
+    desktop_folder = fs::path(exe).parent_path();
+    CHECK(on_desktop()); // the exe itself is there
+    desktop_folder = p.root / "gone";
+    CHECK_THROWS_WITH(add_to_desktop(), "Windows did not allow adding DJSync to the desktop. You can go on without it");
 }

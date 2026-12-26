@@ -53,12 +53,12 @@ constexpr float flyout_w = 360, flyout_h = 520, flyout_edge = 12, flyout_shadow 
 constexpr float update_w = 400;                                                      // the card about a new version
 constexpr float about_w = 400, about_mark = 4, about_top = 48, about_glow = 104, about_apart = 1.5f;       // the card behind the logo: its mark is this many times the one in the title bar
 constexpr float hello_w = 360, hello_h = 96, start_w = 680;
-constexpr float radio = 18, radio_dot = 8, hints = 4;                                // the folders to choose from in the setup
+constexpr float checkbox = 18, checkbox_tick = 14, radio = 18, radio_dot = 8, hints = 4;                                // the folders to choose from in the setup
 constexpr float overlay_w = 300, overlay_h = 96;
 constexpr float shadow_layers = 8, shadow_step = 1, shadow_drop = 1;
 }
 
-namespace radius { constexpr float control = 8, panel = 12, small = 6, pill = 2; }
+namespace radius { constexpr float control = 8, panel = 12, small = 6, check = 5, pill = 2; }
 
 namespace type { constexpr float eyebrow = 12, body = 14, strong = 16, brand = 17, title = 24; }
 

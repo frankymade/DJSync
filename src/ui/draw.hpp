@@ -41,6 +41,7 @@ enum class Look { primary, quiet, plain };  // plain: only its plate on hover
 bool button(const char* id, ImRect r, const char* label, const char* glyph, Look look, bool enabled = true); // no label: a square with an icon
 float button_width(const char* label, const char* glyph = nullptr);
 bool toggle(const char* id, ImVec2 right_middle, bool on);
+bool checkbox(const char* id, float x, float cy, const char* label, bool on); // starts at `x`; its text takes clicks too
 void caption_icon(ImDrawList* d, int which, ImVec2 middle, ImU32 c); // 0 minimize, 1 maximize, 2 restore, 3 close
 void tooltip(ImVec2 anchor, std::string_view s, float alpha = 1); // centered above `anchor`
 

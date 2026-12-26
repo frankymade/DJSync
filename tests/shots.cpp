@@ -183,6 +183,8 @@ int main(int argc, char** argv) {
         const auto first = [&](auto&& more) { return [&, more](Stage& s) { s.app.go(Page::libraries, false); s.app.folders.clear(); more(s); s.run(1.5f); }; };
         const auto one = [&](auto&& more) { return [&, more](Stage& s) { s.app.folders.clear(); s.app.go(Page::setup, false); more(s); s.run(1); }; };
         shot(p + "first", 1280, 840, k, 0, first([](Stage&) {}));
+        shot(p + "first-no-desktop", 1280, 840, k, 0, first([](Stage& s) { s.app.want_desktop = false; }));
+        shot(p + "first-on-desktop", 1280, 840, k, 0, first([](Stage& s) { s.app.offer_desktop = false; }));
         shot(p + "first-nothing", 1280, 840, k, 0, first([](Stage& s) { s.app.programs = {}; }));
         shot(p + "first-problems", 1280, 840, k, 0, first([](Stage& s) { s.app.programs.serato = {}; s.app.programs.rekordbox.limit = "this rekordbox version stores cues in a layout DJSync does not know"; }));
         shot(p + "first-unreadable", 1280, 840, k, 0, first([](Stage& s) { s.app.programs.serato.problem = "it could not be read, but you can go on without it: this Serato library is damaged"; s.app.programs.rekordbox.problem = "it could not be read: another program is using it"; }));

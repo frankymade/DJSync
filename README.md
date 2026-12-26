@@ -25,7 +25,7 @@ DJSync is not affiliated with Serato or AlphaTheta.
    Get-FileHash DJSync.exe
    ```
 
-To remove DJSync, turn off **Start with Windows** in Settings, delete the exe, and delete `%LOCALAPPDATA%\DJSync`. That folder also holds your backups.
+To remove DJSync, turn off **Start with Windows** in Settings, delete the exe and its shortcut on the desktop, and delete `%LOCALAPPDATA%\DJSync`. That folder also holds your backups.
 
 ## First start
 

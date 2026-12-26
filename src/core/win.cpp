@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <tlhelp32.h>
+#include <shlobj.h>
+#include <wrl/client.h>
 #include <algorithm>
 
 namespace djsync {
@@ -206,6 +208,55 @@ void set_start_with_windows(bool on) {
     } else r = RegDeleteKeyValueW(HKEY_CURRENT_USER, run_key().c_str(), L"DJSync");
     if (r != ERROR_SUCCESS && !(r == ERROR_FILE_NOT_FOUND && !on)) throw std::runtime_error("Windows did not allow changing which programs start with it");
     RegDeleteKeyValueW(HKEY_CURRENT_USER, approved_key().c_str(), L"DJSync");
+}
+
+namespace {
+struct Com { // on whichever thread this runs
+    HRESULT r = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    ~Com() { if (SUCCEEDED(r)) CoUninitialize(); }
+};
+fs::path desktop() {
+    if (!desktop_folder.empty()) return desktop_folder;
+    PWSTR p = nullptr;
+    const HRESULT r = SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &p);
+    const fs::path d = SUCCEEDED(r) ? p : L"";
+    CoTaskMemFree(p);
+    return d;
+}
+fs::path this_exe() {
+    std::wstring p(32768, 0);
+    p.resize(GetModuleFileNameW(nullptr, p.data(), DWORD(p.size())));
+    return p;
+}
+constexpr wchar_t kShortcut[] = L"DJSync.lnk";
+}
+bool on_desktop() {
+    const fs::path d = desktop();
+    if (d.empty()) return false;
+    std::error_code e;
+    if (fs::equivalent(this_exe().parent_path(), d, e)) return true;
+    if (!fs::exists(d / kShortcut, e)) return false;
+    // One that leads nowhere, because that DJSync was deleted, does not count.
+    Com com;
+    Microsoft::WRL::ComPtr<IShellLinkW> link;
+    Microsoft::WRL::ComPtr<IPersistFile> file;
+    wchar_t to[MAX_PATH] = L"";
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link.As(&file)) || FAILED(file->Load((d / kShortcut).c_str(), STGM_READ))) return false;
+    return link->GetPath(to, MAX_PATH, nullptr, 0) == S_OK && fs::exists(to, e);
+}
+void add_to_desktop() {
+    const fs::path d = desktop(), exe = this_exe();
+    Com com;
+    Microsoft::WRL::ComPtr<IShellLinkW> link;
+    Microsoft::WRL::ComPtr<IPersistFile> file;
+    if (d.empty() || FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link->SetPath(exe.c_str())) || FAILED(link->SetWorkingDirectory(exe.parent_path().c_str())) ||
+        FAILED(link->SetDescription(L"Keeps hot cues the same in Serato and rekordbox")) || FAILED(link.As(&file)) || FAILED(file->Save((d / kShortcut).c_str(), TRUE)))
+        throw std::runtime_error("Windows did not allow adding DJSync to the desktop. You can go on without it");
+    SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, (d / kShortcut).c_str(), nullptr);
+}
+void remove_from_desktop() {
+    const fs::path p = desktop() / kShortcut;
+    if (DeleteFileW(p.c_str())) SHChangeNotify(SHCNE_DELETE, SHCNF_PATHW, p.c_str(), nullptr);
 }
 
 static void random_bytes(uint8_t* p, size_t n) {

@@ -37,6 +37,7 @@ public:
     void report_problem() override {}
     void look_again() override {}
     void start_with_windows(bool on) override { app_.starts_with_windows = on; }
+    void desktop_shortcut(bool) override {}
     void settings_changed() override {}
     void look_for_update() override {}
     void fetch_update() override {}

@@ -74,6 +74,11 @@ inline void step(const char* where) { if (fault_point) fault_point(where); }
 // DJSync in the list of programs Windows starts, in the tray. Off if the user switched it off in Task Manager.
 bool starts_with_windows();
 void set_start_with_windows(bool on);
+// A shortcut to this exe on the desktop.
+bool on_desktop();                                // it is there already, or the exe itself is
+void add_to_desktop();                            // replaces an older one of DJSync
+void remove_from_desktop();
+inline std::filesystem::path desktop_folder;      // empty: the real one; tests use another place
 inline std::wstring startup_root = L"Software\\Microsoft\\Windows\\CurrentVersion"; // under HKEY_CURRENT_USER; tests use another place
 std::string new_uuid();
 uint32_t random_u32();

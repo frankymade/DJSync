@@ -2,6 +2,10 @@
 
 Each version has a part here. Its text becomes the page that **What's new** opens in DJSync.
 
+## 0.1.6
+
+- The first start can add DJSync to the desktop. Untick the box if you do not want that.
+
 ## 0.1.5
 
 - Something not working? Click the logo and choose **Report a problem**. It opens a short form on GitHub, with your version filled in.

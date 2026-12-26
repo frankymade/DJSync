@@ -38,7 +38,7 @@ static int start_new_version(bool in_tray) {
     return start() ? 0 : 1;
 }
 
-// DJSync.exe [--tray] [--data <folder>] [--rekordbox <master.db>] [--serato <library>] [--frame-log <file>] [--startup-root <registry key>] [--update-from <address of the releases>] [--rekordbox-process <name.exe>]
+// DJSync.exe [--tray] [--data <folder>] [--rekordbox <master.db>] [--serato <library>] [--frame-log <file>] [--startup-root <registry key>] [--desktop <folder>] [--update-from <address of the releases>] [--rekordbox-process <name.exe>]
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!supported_windows()) {
         MessageBoxW(nullptr, L"DJSync needs Windows 10 (version 1809 or later) or Windows 11.", L"DJSync", MB_ICONINFORMATION);
@@ -53,7 +53,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const std::wstring_view k = a[i];
         if (k == L"--tray") { in_tray = true; continue; }
         if (i + 1 == n) break;
-        if (k == L"--data") data = a[++i]; else if (k == L"--rekordbox") rekordbox = a[++i]; else if (k == L"--serato") serato = a[++i]; else if (k == L"--frame-log") frame_log = a[++i]; else if (k == L"--startup-root") djsync::startup_root = a[++i]; else if (k == L"--update-from") releases = djsync::utf8(a[++i]); else if (k == L"--rekordbox-process") { static std::wstring name; name = a[++i]; djsync::rekordbox_exe = name.c_str(); }
+        if (k == L"--data") data = a[++i]; else if (k == L"--rekordbox") rekordbox = a[++i]; else if (k == L"--serato") serato = a[++i]; else if (k == L"--frame-log") frame_log = a[++i]; else if (k == L"--startup-root") djsync::startup_root = a[++i]; else if (k == L"--desktop") djsync::desktop_folder = a[++i]; else if (k == L"--update-from") releases = djsync::utf8(a[++i]); else if (k == L"--rekordbox-process") { static std::wstring name; name = a[++i]; djsync::rekordbox_exe = name.c_str(); }
     }
     LocalFree(a);
     if (data.empty()) {

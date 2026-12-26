@@ -98,6 +98,7 @@ public:
     virtual void report_problem() = 0; // the form for it, in the browser
     virtual void look_again() = 0;    // the user is back: see what changed in all folders
     virtual void start_with_windows(bool on) = 0;
+    virtual void desktop_shortcut(bool on) = 0; // off: takes away only one that was made in this run
     virtual void settings_changed() = 0;
     virtual void look_for_update() = 0; // the user asked
     virtual void fetch_update() = 0;
@@ -122,6 +123,8 @@ public:
     std::string fatal;                // DJSync cannot work at all
     std::string note;                 // shown above the libraries until it is closed
     bool starts_with_windows = false;
+    bool offer_desktop = false;       // DJSync is not on the desktop yet, so the first screen asks
+    bool want_desktop = true;         // the answer
     std::string version;              // of this DJSync
     Update fresh;                     // the newest version, if there is one
 
