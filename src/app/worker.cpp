@@ -67,7 +67,7 @@ ConflictRow row(const TrackView& v, int slot, Program winner) {
 }
 }
 
-Worker::Worker(App& app, fs::path data, fs::path rekordbox, fs::path serato, std::string releases) : app_(app), data_(std::move(data)), given_(std::move(rekordbox)), given_serato_(std::move(serato)), releases_(std::move(releases)) {
+Worker::Worker(App& app, fs::path data, fs::path rekordbox, fs::path serato, std::string releases, bool counts) : app_(app), data_(std::move(data)), given_(std::move(rekordbox)), given_serato_(std::move(serato)), releases_(std::move(releases)), may_count_(counts) {
     app_.backend = this;
     load();
     start_with_ = !given_.empty() ? given_ : wide(chosen_);
@@ -75,6 +75,7 @@ Worker::Worker(App& app, fs::path data, fs::path rekordbox, fs::path serato, std
     primary_ = app_.settings.primary;
     auto_ = app_.settings.auto_sync;
     looks_ = app_.settings.look_for_updates;
+    counts_ = app_.settings.count_copy;
     app_.version = version_of(own_exe());
     app_.starts_with_windows = starts_with_windows();
     app_.on_desktop = on_desktop();
@@ -324,6 +325,7 @@ void Worker::update_loop() {
     // After an update the old exe is still there, and can be deleted once it has ended.
     for (int i = 0; i < 100 && !clean_up_update(own_exe()); i++) if (WaitForSingleObject(leave_, 200) == WAIT_OBJECT_0) return;
     if (looks_) update_now(Task::look, "", false);
+    count();
     for (;;) {
         Task t = Task::none;
         std::string version;
@@ -335,7 +337,13 @@ void Worker::update_loop() {
             ResetEvent(stop_update_);
         }
         if (t != Task::none) update_now(t, version, true); else if (looks_) update_now(Task::look, "", false);
+        if (t == Task::none) count();
     }
+}
+void Worker::count() {
+    if (!may_count_ || !counts_) return;
+    const auto today = std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now()).time_since_epoch().count();
+    try { count_copy(releases_, app_.version, data_ / "counted.txt", today, stop_update_); } catch (const std::exception&) {} // no connection: the next time will do
 }
 void Worker::update_now(Task t, const std::string& version, bool asked) {
     try {
@@ -752,11 +760,12 @@ void Worker::open_licenses() {
 
 std::string Worker::saved() const {
     const auto& s = app_.settings;
-    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nlook_for_updates=" + std::to_string(int(s.look_for_updates)) + "\nset_up_later=" + std::to_string(int(s.set_up_later)) + "\nversion=" + app_.version + "\nrekordbox=" + chosen_ + "\nserato=" + chosen_serato_;
+    std::string o = "primary=" + std::to_string(int(s.primary)) + "\nmotion=" + std::to_string(int(s.motion)) + "\nframe_times=" + std::to_string(int(s.frame_times)) + "\nauto_sync=" + std::to_string(int(s.auto_sync)) + "\nkeep_in_tray=" + std::to_string(int(s.keep_in_tray)) + "\nknows_tray=" + std::to_string(int(s.knows_tray)) + "\nlook_for_updates=" + std::to_string(int(s.look_for_updates)) + "\ncount_copy=" + std::to_string(int(s.count_copy)) + "\nset_up_later=" + std::to_string(int(s.set_up_later)) + "\nversion=" + app_.version + "\nrekordbox=" + chosen_ + "\nserato=" + chosen_serato_;
     return o + "\nwindow=" + std::to_string(place.x) + " " + std::to_string(place.y) + " " + std::to_string(place.w) + " " + std::to_string(place.h) + " " + std::to_string(int(place.maximized)) + "\n";
 }
 void Worker::load() {
     std::ifstream in(data_ / "settings.txt", std::ios::binary);
+    bool chose_count = false;
     for (std::string l; std::getline(in, l);) {
         const size_t e = l.find('=');
         if (e == l.npos) continue;
@@ -770,14 +779,17 @@ void Worker::load() {
         else if (k == "set_up_later") app_.settings.set_up_later = n != 0;
         else if (k == "knows_tray") app_.settings.knows_tray = n != 0;
         else if (k == "look_for_updates") app_.settings.look_for_updates = n != 0;
+        else if (k == "count_copy") { app_.settings.count_copy = n != 0; chose_count = true; }
         else if (k == "version") was_ = v;
         else if (k == "rekordbox") chosen_ = v;
         else if (k == "serato") chosen_serato_ = v;
         else if (k == "window") { int m = 0; if (sscanf_s(v.c_str(), "%d %d %d %d %d", &place.x, &place.y, &place.w, &place.h, &m) == 5) place.maximized = m != 0; else place = {}; }
     }
+    if (!chose_count) app_.settings.count_copy = app_.settings.look_for_updates; // who wanted no connection before still gets none
 }
 void Worker::settings_changed() {
     looks_ = app_.settings.look_for_updates;
+    counts_ = app_.settings.count_copy;
     const bool s_auto = app_.settings.auto_sync;
     const bool other = primary_.exchange(app_.settings.primary) != app_.settings.primary;
     add({Kind::quick, 0, nullptr, [this, s = saved()](const Job&) {

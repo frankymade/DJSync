@@ -10,7 +10,7 @@ DJSync is a free Windows app that copies hot cues from Serato DJ Pro to rekordbo
 ![A music folder in DJSync. Each track shows its Serato cues above its rekordbox cues.](docs/images/library.png)
 
 - One exe. No installer and no admin rights.
-- Your music and cues stay on your PC. There is no account and no tracking. DJSync goes online only to ask GitHub for a newer version, and you can turn that off.
+- Your music and cues stay on your PC. There is no account. DJSync goes online only to ask GitHub for a newer version and to [count how many copies are in use](#how-copies-are-counted). You can turn both off.
 - It shows every change before the first sync, and it makes a backup before each one.
 
 DJSync is not affiliated with Serato or AlphaTheta.
@@ -55,6 +55,14 @@ When there is a new version, DJSync shows it when you open it. **Update** downlo
 - A running sync is finished first.
 - If the new version does not start, DJSync goes back to the one you had.
 - To turn this off, use **Look for updates** in Settings.
+
+## How copies are counted
+
+I want to know if anyone uses DJSync, so it adds one to a download counter on GitHub. It does that by fetching a tiny text file from its own release: once when a copy is new, once on each day it runs, and once in 30 days.
+
+- Nothing about you, your PC or your music is sent. GitHub sees your internet address, as with any download. I only see the totals.
+- The totals are public: https://frankymade.github.io/DJSync/numbers.html
+- To turn this off, use **Count this copy** in Settings.
 
 ## When both programs changed the same cue
 

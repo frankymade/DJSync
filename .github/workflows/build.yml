@@ -97,4 +97,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check DJSync.exe.sha256
-          gh release create "$GITHUB_REF_NAME" DJSync.exe DJSync.exe.sha256 --repo "$GITHUB_REPOSITORY" --title "DJSync ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          for n in first day month; do echo "DJSync fetches this file so that GitHub counts one more copy in use. There is nothing else in it. You can turn that off in Settings." > "count-$n.txt"; done
+          gh release create "$GITHUB_REF_NAME" DJSync.exe DJSync.exe.sha256 count-first.txt count-day.txt count-month.txt --repo "$GITHUB_REPOSITORY" --title "DJSync ${GITHUB_REF_NAME#v}" --notes-file notes.md

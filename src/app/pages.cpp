@@ -510,7 +510,7 @@ void App::settings_page(ImRect area) {
     const ImRect v(area.Min.x, area.Min.y + px(size::header), area.Max.x, area.Max.y);
     const float rh = px(size::setting_row), sh = px(size::section), k = px(size::control);
     ImGui::PushClipRect(v.Min, v.Max, true);
-    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 12 + px(size::page), rh);
+    const float off = scroll_settings_.run("bar", v, sh * 4 + rh * 13 + px(size::page), rh);
     float at = 0;
     auto head = [&](const char* name) { section(c, v.Min.y + at - off, name); at += sh; divider(c.Min.x, c.Max.x, v.Min.y + at - off - line_px(size::hairline)); };
     auto row = [&](const char* title, const std::string& s, float keep) {
@@ -575,6 +575,9 @@ void App::settings_page(ImRect area) {
     if (button("updates", {c.Max.x - uw, cy - k / 2, c.Max.x - px(size::toggle_w) - px(size::pad), cy + k / 2}, ask_label, nullptr, Look::quiet, newer || u == Update::none || u == Update::newest || u == Update::failed)) { if (newer) show_update(); else backend->look_for_update(); }
     keep_in_view();
     if (toggle("look", {c.Max.x, cy}, settings.look_for_updates)) { settings.look_for_updates = !settings.look_for_updates; backend->settings_changed(); }
+    keep_in_view();
+    cy = row("Count this copy", "Adds one to a download counter on GitHub, to see how many people use DJSync. Nothing about you or your music is sent.", px(size::toggle_w));
+    if (toggle("count", {c.Max.x, cy}, settings.count_copy)) { settings.count_copy = !settings.count_copy; backend->settings_changed(); }
     keep_in_view();
     cy = row(("DJSync " + version).c_str(), "Your music and cues stay on this PC. Not made by or connected to Serato or AlphaTheta.", button_width("Show licenses"));
     if (const float w = button_width("Show licenses"); button("licenses", {c.Max.x - w, cy - k / 2, c.Max.x, cy + k / 2}, "Show licenses", nullptr, Look::quiet)) backend->open_licenses();

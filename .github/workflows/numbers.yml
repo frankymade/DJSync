@@ -1,0 +1,39 @@
+# Once a day: writes down the download counts of the releases, on the branch "numbers". numbers.html shows them.
+name: Numbers
+
+on:
+  schedule:
+    - cron: '2 0 * * *' # DJSync counts days in UTC too
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/numbers.py, .github/workflows/numbers.yml]
+
+permissions:
+  contents: write
+
+concurrency: numbers
+
+jobs:
+  numbers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Write down today's numbers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git fetch --depth 1 origin numbers; then
+            git worktree add -B numbers ../numbers FETCH_HEAD
+          else
+            git worktree add --orphan -b numbers ../numbers
+          fi
+          python3 tools/numbers.py ../numbers/numbers.jsonl
+          cd ../numbers
+          git add numbers.jsonl
+          git commit -m "Numbers of $(date -u +%F)"
+          git push origin numbers

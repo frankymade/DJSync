@@ -46,17 +46,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     std::filesystem::path data, rekordbox, serato, frame_log;
     std::string releases = djsync::kReleases;
-    bool in_tray = false;
+    bool in_tray = false, counts = false;
     int n = 0;
     wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
     for (int i = 1; i < n; i++) {
         const std::wstring_view k = a[i];
         if (k == L"--tray") { in_tray = true; continue; }
         if (i + 1 == n) break;
-        if (k == L"--data") data = a[++i]; else if (k == L"--rekordbox") rekordbox = a[++i]; else if (k == L"--serato") serato = a[++i]; else if (k == L"--frame-log") frame_log = a[++i]; else if (k == L"--startup-root") djsync::startup_root = a[++i]; else if (k == L"--desktop") djsync::desktop_folder = a[++i]; else if (k == L"--update-from") releases = djsync::utf8(a[++i]); else if (k == L"--rekordbox-process") { static std::wstring name; name = a[++i]; djsync::rekordbox_exe = name.c_str(); }
+        if (k == L"--data") data = a[++i]; else if (k == L"--rekordbox") rekordbox = a[++i]; else if (k == L"--serato") serato = a[++i]; else if (k == L"--frame-log") frame_log = a[++i]; else if (k == L"--startup-root") djsync::startup_root = a[++i]; else if (k == L"--desktop") djsync::desktop_folder = a[++i]; else if (k == L"--update-from") { releases = djsync::utf8(a[++i]); counts = true; } else if (k == L"--rekordbox-process") { static std::wstring name; name = a[++i]; djsync::rekordbox_exe = name.c_str(); }
     }
     LocalFree(a);
     if (data.empty()) {
+        counts = true;
         PWSTR p = nullptr;
         if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) return 1;
         data = std::filesystem::path(p) / "DJSync";
@@ -85,7 +86,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!first) return 0;
     std::vector<float> log;
     app::App app;
-    app::Worker worker(app, data, rekordbox, serato, releases);
+    app::Worker worker(app, data, rekordbox, serato, releases, counts);
     ui::Host host;
     host.title = L"DJSync";
     host.mark = title;

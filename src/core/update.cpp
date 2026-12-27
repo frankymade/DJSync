@@ -4,6 +4,7 @@
 #include <winhttp.h>
 #include <array>
 #include <charconv>
+#include <fstream>
 #include <optional>
 #include <vector>
 
@@ -200,6 +201,27 @@ bool clean_up_update(const fs::path& exe) {
     const fs::path old = beside(exe, kOldSuffix);
     remove_quietly(old);
     return GetFileAttributesW(long_path(old).c_str()) == INVALID_FILE_ATTRIBUTES;
+}
+
+void count_copy(const std::string& from, const std::string& version, const fs::path& kept, int64_t today, void* cancel) {
+    struct { const char* name; int64_t every, last; } all[] = {{"first", 0, -1}, {"day", 1, -1}, {"month", 30, -1}};
+    {
+        std::ifstream in(kept);
+        std::string name;
+        for (int64_t day; in >> name >> day;) for (auto& c : all) if (name == c.name) c.last = day;
+    }
+    for (auto& c : all) {
+        const bool counted = c.last >= 0 && (!c.every || c.last <= today); // a day in the future comes from a clock that was wrong
+        if (counted && (!c.every || today - c.last < c.every)) continue;
+        Request r(from + "/download/v" + version + "/count-" + c.name + ".txt", L"GET", true, cancel);
+        expect_ok(r);
+        while (!r.read().empty()) {}
+        c.last = today;
+        fs::create_directories(kept.parent_path());
+        std::ofstream out(kept, std::ios::trunc);
+        for (const auto& k : all) if (k.last >= 0) out << k.name << ' ' << k.last << '\n';
+        if (!out.flush()) return; // without this file every start would count again
+    }
 }
 
 fs::path own_exe() {

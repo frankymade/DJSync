@@ -27,6 +27,11 @@ void swap_in_update(const std::filesystem::path& exe);   // the running exe is k
 void undo_update(const std::filesystem::path& exe);
 bool clean_up_update(const std::filesystem::path& exe);  // false: the old exe is still running
 
+// How many copies are in use. GitHub counts the downloads of every file of a release, so DJSync fetches one of three small ones:
+// count-first.txt once ever, count-day.txt once a day, count-month.txt once in 30 days. Nothing that tells one copy from another is sent.
+// `kept`: the file that remembers when, on this PC only. `today`: days since 1970. A file that cannot be fetched is tried again next time.
+void count_copy(const std::string& from, const std::string& version, const std::filesystem::path& kept, int64_t today, void* cancel);
+
 std::filesystem::path own_exe();
 std::string version_of(const std::filesystem::path& exe); // empty if it is not a DJSync for 64-bit Windows
 

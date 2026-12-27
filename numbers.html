@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>DJSync numbers</title>
+<meta name="theme-color" content="#0d0d0f">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="site/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="site/icon-180.png">
+<style>
+@font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(site/Inter-Regular.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url(site/Inter-SemiBold.woff2) format("woff2"); }
+@font-face { font-family: Sora; font-weight: 600; font-display: swap; src: url(site/Sora-SemiBold.woff2) format("woff2"); }
+/* The colors and corners of index.html. */
+:root { --canvas: #0d0d0f; --surface: #161619; --line: #222226; --line-hover: #3a3a42; --text: #fff; --soft: #c4c4ca; --muted: #8e8e97; --bar: #8e8e97; }
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--canvas); -webkit-text-size-adjust: 100%; scrollbar-color: var(--line-hover) var(--canvas); }
+body { color: var(--soft); font: 400 16px/26px Inter, Arial, sans-serif; background: radial-gradient(900px 420px at 50% 120px, rgb(255 255 255 / .07), transparent) no-repeat; }
+main { width: min(960px, 100% - 32px); margin: 0 auto; padding: 56px 0 72px; }
+h1, .figure b { font-family: Sora, Arial, sans-serif; font-weight: 600; color: var(--text); letter-spacing: -.02em; }
+h1 { display: flex; align-items: center; gap: 10px; font-size: 30px; line-height: 38px; }
+h1 svg { height: 24px; fill: #fff; }
+h2 { font-size: 16px; line-height: 24px; font-weight: 600; color: var(--text); }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
+.small { font-size: 14px; line-height: 22px; color: var(--muted); }
+.card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 20px; margin-top: 16px; }
+.figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 32px; }
+.figure { margin: 0; }
+.figure b { display: block; margin: 6px 0 2px; font-size: 40px; line-height: 48px; }
+.plot { position: relative; margin: 20px 0 0 32px; height: 200px; }
+.plot i { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
+.plot i span { position: absolute; right: 100%; margin-right: 8px; top: -11px; font: 400 12px/22px Inter, Arial, sans-serif; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bars { position: absolute; inset: 0; display: flex; }
+.bars button { flex: 1 1 0; min-width: 0; height: 100%; padding: 0 1px; border: 0; background: none; display: flex; align-items: flex-end; justify-content: center; }
+.bars button span { width: 100%; max-width: 22px; background: var(--bar); border-radius: 4px 4px 0 0; }
+.bars button:hover span, .bars button:focus-visible span { background: #fff; }
+.days { display: flex; justify-content: space-between; margin: 8px 0 0 32px; font-size: 12px; line-height: 20px; color: var(--muted); }
+.tip { position: absolute; z-index: 1; bottom: 100%; padding: 6px 10px; border: 1px solid var(--line-hover); border-radius: 8px; background: #1c1c20; font-size: 14px; line-height: 20px; white-space: nowrap; pointer-events: none; transform: translateX(-50%); }
+.tip b { color: var(--text); font-weight: 600; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; line-height: 22px; font-variant-numeric: tabular-nums; }
+th { font-weight: 400; color: var(--muted); }
+th, td { padding: 9px 0 9px 16px; text-align: right; border-top: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 0; text-align: left; }
+thead th { border: 0; }
+tbody td:first-child { color: var(--text); }
+summary { cursor: pointer; width: max-content; margin-top: 16px; }
+ul { padding-left: 18px; margin-top: 8px; }
+li + li { margin-top: 6px; }
+a { color: var(--soft); text-underline-offset: 4px; text-decoration-color: var(--line-hover); }
+[hidden] { display: none !important; }
+@media (max-width: 760px) { .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .figure b { font-size: 32px; line-height: 40px; } .card { padding: 16px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1><svg viewBox="0 0 11 18" aria-hidden="true"><rect width="4" height="12" rx="2"/><rect x="7" y="6" width="4" height="12" rx="2"/></svg>DJSync numbers</h1>
+  <p class="small" id="state" role="status">Asking GitHub</p>
+
+  <div id="all" hidden>
+    <div class="figures">
+      <div class="card figure"><h2>Used today</h2><b id="today"></b><p class="small" id="yesterday"></p></div>
+      <div class="card figure"><h2>Last 30 days</h2><b id="month"></b><p class="small">copies in use</p></div>
+      <div class="card figure"><h2>All time</h2><b id="first"></b><p class="small">copies counted</p></div>
+      <div class="card figure"><h2>Downloads</h2><b id="downloads"></b><p class="small">without updates</p></div>
+    </div>
+
+    <section class="card">
+      <h2>Copies in use, day by day</h2>
+      <p class="small" id="none" hidden>The first full day shows up here tomorrow.</p>
+      <div id="chart" hidden>
+        <div class="plot"><div class="bars" id="bars"></div><div class="tip" id="tip" hidden><b></b> <span></span></div></div>
+        <div class="days"><span id="from"></span><span id="to"></span></div>
+        <details><summary class="small">Show as a table</summary><div class="scroll"><table><thead><tr><th>Day</th><th>Copies in use</th></tr></thead><tbody id="list"></tbody></table></div></details>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Versions</h2>
+      <div class="scroll"><table><thead><tr><th>Version</th><th>Downloads</th><th>Updates</th><th>Used yesterday</th><th>Used today</th></tr></thead><tbody id="versions"></tbody></table></div>
+    </section>
+
+    <section class="card small">
+      <h2>What is counted</h2>
+      <ul>
+        <li>A copy counts for a day if DJSync was running that day, also next to the clock. One person with two PCs counts as two.</li>
+        <li>Copies are counted from version 0.1.8 on. Older ones, PCs without internet and people who turned it off in Settings are missing.</li>
+        <li>Downloads is every download of the app, minus the ones DJSync made to update itself. Bots are in there too.</li>
+        <li>Days change at midnight UTC. GitHub can take a while to add new downloads.</li>
+      </ul>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id), DAY = 864e5;
+const names = { 'DJSync.exe': 'exe', 'DJSync.exe.sha256': 'sum', 'count-first.txt': 'first', 'count-day.txt': 'day', 'count-month.txt': 'month' };
+const get = async url => { const a = await fetch(url, { cache: 'no-cache' }); if (!a.ok) throw new Error(a.status); return a; };
+const total = (all, what) => Object.values(all).reduce((n, r) => n + (r[what] || 0), 0);
+const show = day => new Date(day * DAY).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const row = (body, cells) => { const r = body.insertRow(); for (const c of cells) r.insertCell().textContent = c; };
+
+(async () => {
+  let live, starts = new Map(); // day -> the totals when it began
+  try {
+    const [list, kept] = await Promise.all([
+      get('https://api.github.com/repos/frankymade/DJSync/releases?per_page=100').then(a => a.json()),
+      get('https://raw.githubusercontent.com/frankymade/DJSync/numbers/numbers.jsonl').then(a => a.text())]);
+    live = Object.fromEntries(list.map(r => [r.tag_name, Object.fromEntries(r.assets.filter(a => names[a.name]).map(a => [names[a.name], a.download_count]))]));
+    for (const l of kept.split('\n').filter(Boolean)) {
+      const { at, releases } = JSON.parse(l), day = Math.floor(Date.parse(at) / DAY);
+      if (!starts.has(day)) starts.set(day, releases);
+    }
+  } catch {
+    $('state').textContent = 'GitHub did not answer. Load this page again in a few minutes.';
+    return;
+  }
+  const today = Math.floor(Date.now() / DAY), known = [...starts.keys()].sort((a, b) => a - b);
+  // How much a number grew during a day. null: it was not written down at both ends.
+  const during = (day, pick) => {
+    const from = starts.get(day), to = day === today ? live : starts.get(day + 1);
+    return from && to ? Math.max(0, pick(to) - pick(from)) : null;
+  };
+  const used = day => during(day, all => total(all, 'day')), say = n => n === null ? 'not known' : n.toLocaleString('en-US');
+  $('today').textContent = say(used(today) ?? total(live, 'day'));
+  $('yesterday').textContent = 'so far, yesterday ' + say(used(today - 1));
+  const before = known.filter(d => d <= today - 30).pop();
+  $('month').textContent = say(total(live, 'month') - (before === undefined ? 0 : total(starts.get(before), 'month')));
+  $('first').textContent = say(total(live, 'first'));
+  const fresh = r => Math.max(0, (r.exe || 0) - (r.sum || 0));
+  $('downloads').textContent = say(Object.values(live).reduce((n, r) => n + fresh(r), 0));
+  for (const [name, r] of Object.entries(live)) row($('versions'), [name.slice(1), say(fresh(r)), say(r.sum || 0), ...[today - 1, today].map(d => r.day === undefined ? '' : say(during(d, all => all[name]?.day || 0)))]);
+
+  // Days since copies are counted, 30 at most.
+  const began = known.find(d => (used(d) ?? 0) > 0), days = [];
+  for (let d = Math.max(today - 30, began ?? today); d < today; d++) days.push([d, used(d)]);
+  $('none').hidden = days.length > 0;
+  $('chart').hidden = !days.length;
+  if (days.length) {
+    const most = Math.max(1, ...days.map(d => d[1] ?? 0)), size = 10 ** Math.floor(Math.log10(most)), step = Math.max(1, [.5, 1, 2, 5].map(n => n * size).find(n => most / n <= 4) ?? size * 5), top = Math.ceil(most / step) * step;
+    for (let n = 0; n <= top; n += step) { const line = document.createElement('i'), t = document.createElement('span'); line.style.bottom = n / top * 100 + '%'; t.textContent = n.toLocaleString('en-US'); line.append(t); $('bars').before(line); }
+    for (const [d, n] of days) {
+      const b = document.createElement('button'), bar = document.createElement('span');
+      b.type = 'button';
+      b.setAttribute('aria-label', show(d) + ': ' + say(n));
+      bar.style.height = (n ?? 0) / top * 100 + '%';
+      b.append(bar);
+      const tell = () => { $('tip').firstChild.textContent = say(n); $('tip').lastChild.textContent = show(d); $('tip').hidden = false; const half = $('tip').offsetWidth / 2, wide = $('bars').offsetWidth; $('tip').style.left = Math.min(wide - half, Math.max(half, b.offsetLeft + b.offsetWidth / 2)) + 'px'; }, hush = () => { $('tip').hidden = true; };
+      for (const e of ['pointerenter', 'focus']) b.addEventListener(e, tell);
+      for (const e of ['pointerleave', 'blur']) b.addEventListener(e, hush);
+      $('bars').append(b);
+      const line = $('list').insertRow(0);
+      for (const c of [show(d), say(n)]) line.insertCell().textContent = c;
+    }
+    $('from').textContent = show(days[0][0]);
+    if (days.length > 1) $('to').textContent = show(days.at(-1)[0]); else $('from').parentElement.style.justifyContent = 'center';
+  }
+  $('state').textContent = 'Checked ' + new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '. These numbers are public.';
+  $('all').hidden = false;
+})();
+</script>
+</body>
+</html>

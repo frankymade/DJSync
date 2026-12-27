@@ -15,7 +15,7 @@ namespace app {
 // Runs the engine on a thread of its own. Only that thread touches files and databases; the window only sees finished results.
 class Worker : public Backend {
 public:
-    Worker(App& app, std::filesystem::path data, std::filesystem::path rekordbox, std::filesystem::path serato, std::string releases = djsync::kReleases);
+    Worker(App& app, std::filesystem::path data, std::filesystem::path rekordbox, std::filesystem::path serato, std::string releases = djsync::kReleases, bool counts = false);
     ~Worker() override;
     ui::Place place;                  // of the window, kept with the settings
 
@@ -121,13 +121,15 @@ private:
 
     const std::string releases_;
     std::string was_;                 // the version that ran here before
-    std::atomic<bool> looks_ = true;
+    const bool may_count_;            // not in tests, which have a data folder of their own
+    std::atomic<bool> looks_ = true, counts_ = true;
     std::mutex update_lock_;          // guards the next three
     std::condition_variable update_more_;
     Task task_ = Task::none;
     std::string task_version_;
     bool update_quit_ = false;
     void* stop_update_ = nullptr;     // a Win32 event: give up the connection
+    void count();
     std::thread updates_;
 };
 

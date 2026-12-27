@@ -59,6 +59,7 @@ struct Settings {
     bool keep_in_tray = true;         // when the window is closed
     bool knows_tray = false;          // has been told about that
     bool look_for_updates = true;
+    bool count_copy = true;           // adds one to a download counter on GitHub
     bool set_up_later = false;        // no music folder yet, and that is fine
 };
 struct Dialog {

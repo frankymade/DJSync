@@ -2,6 +2,10 @@
 
 Each version has a part here. Its text becomes the page that **What's new** opens in DJSync.
 
+## 0.1.8
+
+- **DJSync counts how many copies are in use.** It adds one to a download counter on GitHub, on each day it runs. Nothing about you or your music is sent. **Count this copy** in Settings turns it off. If you had turned off **Look for updates**, this is off too.
+
 ## 0.1.7
 
 - **Desktop shortcut** in Settings puts DJSync on your desktop at any time, not only on the first start.
